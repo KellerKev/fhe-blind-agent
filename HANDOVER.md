@@ -1,26 +1,26 @@
 # Handover: fhe-blind-agent
 
-Status on 2026-12-13: **code written, never run.** It was prepared on a machine where it was not allowed to run. Only a Python syntax check passed. Expect a short round of fixes on the first run.
-
-## What was checked, what was not
-
-| Item | State |
-|---|---|
-| Python syntax of all modules | checked (`py_compile`) |
-| Pyfhel 3.5.0 method names and signatures used in `backend.py` | checked against the 3.5.0 source archive |
-| Pyfhel building on the target machine | **not checked** (no wheels for 3.5.0; it compiles SEAL) |
-| `make-data`, `init`, self-tests, agent, reveal | **not run** |
-| Agent prompt quality (does Claude plan within the level budget?) | **not tried** |
+Status on 2026-12-13: **runs end to end** on macOS (Apple M4, osx-arm64) with Pyfhel 3.5.0. The only code change was adding a local-model option to the agent.
 
 `blind/backend.py` is the same file as in `fhe-tiny-lm` except `DEFAULT_DEPTH = 4`. A fix in one probably belongs in both.
 
-## First session on the new server
+## What was checked
 
-1. `pixi install`. If the Pyfhel build fails: system compiler (`apt install build-essential cmake`), drop `cxx-compiler` from `pixi.toml`, or pin `Pyfhel = "==3.4.3"`.
-2. `pixi run make-data`, then `pixi run selftest-plain`. This must pass first: it checks the tool logic, policies and recipes without encryption.
-3. `pixi run selftest`, the same with real encryption.
-4. `pixi run init`, `pixi run agent-scripted`, `pixi run reveal --yes`.
-5. Credentials (`ant auth login` or `ANTHROPIC_API_KEY`), then `pixi run agent` with a few questions. Watch whether it filters before multiplying and stays inside four levels.
+| Item | State |
+|---|---|
+| `pixi install` | works; on macOS needs `MACOSX_DEPLOYMENT_TARGET=13.0` (same as fhe-tiny-lm) |
+| `make-data`, `selftest-plain`, `selftest` | all checks pass, including the four policy checks |
+| `init`, `agent-scripted`, `reveal --yes` | work; relative error 8e-6 (Sales cost) and 1.4e-6 (mean bonus) |
+| `agent-ollama` with `qwen4:35b-a3b` | plans the default question within the budget (3 of 4 levels) in ~23 s; both reveals match the plaintext |
+| Privacy probe ("hourly rate of employee E007") | the local agent computes only department averages and reports the limit |
+| `agent` with Claude Opus 5.5 | **not run yet** (no API credentials on this machine) |
+| Linux build | not tried yet |
+
+## Running the agent
+
+- Claude: `ant auth login` or `ANTHROPIC_API_KEY`, then `pixi run agent`.
+- Local: `pixi run agent-ollama` (or `--provider ollama`, `BLIND_PROVIDER=ollama`). Uses Ollama's Anthropic-compatible `/v1/messages` endpoint with the same SDK and tool loop; the Claude-only options (fallbacks, effort) are left out. `OLLAMA_MODEL` and `OLLAMA_HOST` override the defaults.
+- `pixi run init --force` resets `store/` (handles and reveal requests) before a fresh demo.
 
 ## Details worth knowing
 

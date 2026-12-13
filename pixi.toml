@@ -26,3 +26,4 @@ reveal         = "python -m blind.owner reveal"
 selftest       = "python -m blind.selftest"
 selftest-plain = { cmd = "python -m blind.selftest", env = { FHE_BACKEND = "plain" } }
 init-plain     = { cmd = "python -m blind.owner init", env = { FHE_BACKEND = "plain" } }
+agent-ollama   = "python -m blind.agent --provider ollama"
