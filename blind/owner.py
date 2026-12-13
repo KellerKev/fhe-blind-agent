@@ -23,14 +23,15 @@ from . import backend as fhe
 from . import store as st
 from .tools import evaluate_plain
 
-ENCRYPTED = ["hours", "hourly_rate_usd", "bonus_eur"]
-PLAIN = ["employee_id", "department"]
-UNITS = {"hours": "hours per week", "hourly_rate_usd": "USD per hour", "bonus_eur": "EUR per year"}
+ENCRYPTED = ["hours", "hourly_rate_eur", "bonus_eur", "bonus_received"]
+PLAIN = ["employee_id", "department", "job_level", "gender"]
+UNITS = {"hours": "hours per week", "hourly_rate_eur": "gross EUR per hour",
+         "bonus_eur": "EUR per year (0 if none)", "bonus_received": "1 if any bonus, else 0"}
 
 # Values are encrypted as exact integers in these units. Both tables are
 # published to the compute side: they describe the schema, not the data.
-DENOMINATORS = {"hours": 10, "hourly_rate_usd": 100, "bonus_eur": 1}   # tenths, cents, euros
-LIMITS = {"hours": 100, "hourly_rate_usd": 1000, "bonus_eur": 1_000_000}  # largest allowed value
+DENOMINATORS = {"hours": 10, "hourly_rate_eur": 100, "bonus_eur": 1, "bonus_received": 1}
+LIMITS = {"hours": 100, "hourly_rate_eur": 1000, "bonus_eur": 1_000_000, "bonus_received": 1}
 
 
 def read_table():
@@ -110,35 +111,57 @@ def _write_requests(reqs: list[dict]) -> None:
 def cmd_requests(args) -> None:
     for r in _requests():
         print(f"[{r['status']:<8}] {r['handle']:<4} {r['label']}\n           recipe: {r['recipe']}")
+        if r.get("risk"):
+            print(f"           WARNING: {r['risk']}")
 
 
 def cmd_reveal(args) -> list[tuple[str, Fraction, Fraction]]:
+    """Decide on every pending request.
+
+    Interactive: ask for each. ``--yes``: approve every request the auditor did
+    not flag and refuse every flagged one (the safe default for demos and tests).
+    """
     be = st.owner_backend()
     _, table, plain = read_table()
     reqs = _requests()
     results = []
+    say = getattr(args, "say", print)
     for r in reqs:
         if r["status"] != "pending":
             continue
-        print(f"\n{r['handle']}: {r['label']}\n  recipe: {r['recipe']}")
-        ok = args.yes or input("  decrypt? [y/N] ").strip().lower() == "y"
+        say(f"\n{r['handle']}: {r['label']}\n  recipe: {r['recipe']}")
+        if r.get("risk"):
+            say(f"  WARNING: {r['risk']}")
+        if args.yes:
+            ok = not r.get("risk")
+        else:
+            default = "y/N"
+            ok = input(f"  decrypt? [{default}] ").strip().lower() == "y"
         if not ok:
             r["status"] = "refused"
-            print("  refused")
+            say("  refused" + (" (privacy risk)" if r.get("risk") else ""))
             continue
         meta = json.loads((st.STORE / "handles" / f"{r['handle']}.json").read_text())
         ct = be.ct_from_bytes((st.STORE / "handles" / f"{r['handle']}.ct").read_bytes())
         value = Fraction(int(be.decrypt(ct)[0]), meta["denom"])
-        expected = evaluate_plain(meta["tree"], table, plain["department"])
+        expected = evaluate_plain(meta["tree"], table, plain)
         r["status"] = "revealed"
-        print(f"  decrypted:               {fmt_exact(value)}")
-        print(f"  plaintext recomputation: {fmt_exact(expected)}   "
-              + ("(identical)" if value == expected else f"(DIFFERENT by {float(value - expected):.3g})"))
+        r["value"] = f"{value.numerator}/{value.denominator}"
+        say(f"  decrypted:               {fmt_exact(value)}")
+        say(f"  plaintext recomputation: {fmt_exact(expected)}   "
+            + ("(identical)" if value == expected else f"(DIFFERENT by {float(value - expected):.3g})"))
         results.append((r["handle"], value, expected))
     _write_requests(reqs)
     if not results:
-        print("no pending requests")
+        say("no values revealed")
     return results
+
+
+def cmd_report(args) -> None:
+    from .report import build_report
+
+    path = build_report()
+    print(f"report written to {path}")
 
 
 def main() -> None:
@@ -147,10 +170,13 @@ def main() -> None:
     p = sub.add_parser("init")
     p.add_argument("--force", action="store_true")
     sub.add_parser("requests")
+    sub.add_parser("report")
     p = sub.add_parser("reveal")
-    p.add_argument("--yes", action="store_true", help="approve every pending request")
+    p.add_argument("--yes", action="store_true",
+                   help="approve every unflagged request, refuse flagged ones")
     args = ap.parse_args()
-    {"init": cmd_init, "requests": cmd_requests, "reveal": cmd_reveal}[args.cmd](args)
+    {"init": cmd_init, "requests": cmd_requests, "reveal": cmd_reveal,
+     "report": cmd_report}[args.cmd](args)
 
 
 if __name__ == "__main__":

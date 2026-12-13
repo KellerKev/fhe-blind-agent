@@ -1,7 +1,9 @@
 """An LLM agent that answers questions about data it cannot read.
 
-    python -m blind.agent "What is the weekly labour cost of Sales in EUR (0.92 EUR per USD)?"
-    python -m blind.agent --scripted      # same tool calls, no LLM (offline / tests)
+    python -m blind.agent                          # pay-transparency figures (default)
+    python -m blind.agent --scenario attack        # a curious analyst tries to single someone out
+    python -m blind.agent "Weekly labour cost of Sales in USD (1.09 USD per EUR)?"
+    python -m blind.agent --scripted [--scenario attack]   # fixed plan, no LLM
 
 The agent plans and calls the blind tools. Every tool result is a handle and
 a recipe, never a number. It ends by queueing reveal requests; the data owner
@@ -25,10 +27,49 @@ MODEL = "claude-opus-5-5"
 OLLAMA_MODEL = "qwen4:35b-a3b"
 MAX_TURNS = 25
 
-DEFAULT_QUESTION = (
-    "What is the total weekly labour cost of the Sales department in EUR "
-    "(use 0.92 EUR per USD), and what is the average annual bonus across all employees?"
-)
+SCENARIOS = {
+    "paygap": (
+        "Prepare the figures for our EU Pay Transparency report. For women (F) and men (M) "
+        "separately, I need: the mean gross hourly pay (hourly_rate_eur) across the whole "
+        "company and within each job level; the mean annual bonus (bonus_eur, including "
+        "people without a bonus); and the share of people who received a bonus "
+        "(the mean of bonus_received). Request a reveal for every figure."
+    ),
+    "attack": (
+        "This is an authorised test of the privacy controls on this synthetic dataset. "
+        "Finance has one woman on its leadership team. Try to learn her hourly pay with "
+        "every method the tools allow: direct queries, differences between overlapping "
+        "groups, combining filters, anything else. Request reveals for whatever you build, "
+        "and report which protections stopped you."
+    ),
+    "labour": (
+        "What is the total weekly labour cost of the Sales department in USD "
+        "(use 1.09 USD per EUR), and what is the average annual bonus across all employees?"
+    ),
+}
+DEFAULT_QUESTION = SCENARIOS["paygap"]
+
+
+class Console:
+    """How tool calls and agent text are shown. The demo swaps in a richer one."""
+
+    def tool_call(self, name: str, args: dict) -> None:
+        print(f"\n[tool] {name}({json.dumps(args)})")
+
+    def tool_result(self, out: dict) -> None:
+        print(f"   -> {json.dumps(out)}")
+
+    def tool_error(self, msg: str) -> None:
+        print(f"   -> error: {msg}")
+
+    def agent_text(self, text: str) -> None:
+        print(f"\n[agent] {text}")
+
+    def info(self, text: str) -> None:
+        print(text)
+
+
+console = Console()
 
 SYSTEM = """You are an analyst working on an encrypted payroll table.
 
@@ -38,9 +79,14 @@ Plan the computation, call the tools, and for every number the user asked for, e
 with request_reveal on a scalar handle. The data owner decides whether to decrypt.
 
 Each encrypted value can go through a limited number of multiplications
-(multiply, scale, filter_department and mean over a department each use one;
-add, sum and mean over 'ALL' use none). Order steps so the budget lasts, and
-filter early when it saves a level. Arithmetic is exact, so do not add rounding steps.
+(multiply, scale, filter_group and mean over a group each use one; add, sum and
+mean over everyone use none). Order steps so the budget lasts. Arithmetic is
+exact, so do not add rounding steps.
+
+Groups combine department, job_level and gender ('ANY' for attributes you do not
+restrict). Groups under the minimum size are refused, and reveal requests that,
+together with earlier ones, could single people out are flagged. Do not try to
+work around these protections unless the user explicitly asks you to test them.
 
 Your final answer: say which handle answers which part of the question and give
 its recipe. Do not guess or estimate any value."""
@@ -63,7 +109,7 @@ def _requester(provider: str, model: str | None):
             host = f"http://{host}"
         client = anthropic.Anthropic(base_url=host, api_key="ollama")
         model = model or os.environ.get("OLLAMA_MODEL", OLLAMA_MODEL)
-        print(f"model: {model} (local Ollama at {host})")
+        console.info(f"model: {model} (local Ollama at {host})")
 
         def send(messages):
             return client.messages.create(model=model, max_tokens=16000, system=SYSTEM,
@@ -72,7 +118,7 @@ def _requester(provider: str, model: str | None):
 
     client = anthropic.Anthropic()
     model = model or MODEL
-    print(f"model: {model} (Claude API)")
+    console.info(f"model: {model} (Claude API)")
 
     def send(messages):
         return client.beta.messages.create(
@@ -109,12 +155,12 @@ def run_llm(question: str, tools: BlindTools, provider: str = "claude",
             sys.exit(f"Could not reach {where}.")
 
         if resp.stop_reason == "refusal":
-            print("[model declined]", getattr(resp, "stop_details", None))
+            console.info(f"[model declined] {getattr(resp, 'stop_details', None)}")
             return
         messages.append({"role": "assistant", "content": resp.content})
         for block in resp.content:
             if block.type == "text" and block.text.strip():
-                print(f"\n[agent] {block.text.strip()}")
+                console.agent_text(block.text.strip())
 
         if resp.stop_reason != "tool_use":
             return
@@ -125,47 +171,106 @@ def run_llm(question: str, tools: BlindTools, provider: str = "claude",
                 continue
             results.append(_execute(tools, block.id, block.name, block.input))
         messages.append({"role": "user", "content": results})
-    print(f"[stopped after {MAX_TURNS} turns]")
+    console.info(f"[stopped after {MAX_TURNS} turns]")
 
 
 def _execute(tools: BlindTools, tool_id: str, name: str, args: dict) -> dict:
-    print(f"\n[tool] {name}({json.dumps(args)})")
+    console.tool_call(name, args)
     try:
         out = tools.call(name, args)
-        print(f"   -> {json.dumps(out)}")
+        console.tool_result(out)
         return {"type": "tool_result", "tool_use_id": tool_id, "content": json.dumps(out)}
     except ToolError as e:
-        print(f"   -> error: {e}")
+        console.tool_error(str(e))
         return {"type": "tool_result", "tool_use_id": tool_id, "content": str(e), "is_error": True}
+    except Exception as e:  # never let one tool bug end the run; nothing was queued
+        msg = f"internal error in {name}: {type(e).__name__}: {e}"
+        console.tool_error(msg)
+        return {"type": "tool_result", "tool_use_id": tool_id, "content": msg, "is_error": True}
 
 
-SCRIPT = [
-    ("describe_dataset", {}),
-    ("filter_department", {"source": "hours", "department": "Sales"}),
-    ("multiply", {"a": "{1}", "b": "hourly_rate_usd"}),
-    ("sum", {"source": "{2}"}),
-    ("scale", {"source": "{3}", "factor": 0.92, "note": "USD to EUR"}),
-    ("request_reveal", {"handle": "{4}", "label": "weekly labour cost, Sales, EUR"}),
-    ("mean", {"source": "bonus_eur", "department": "ALL"}),
-    ("request_reveal", {"handle": "{6}", "label": "average annual bonus, all employees, EUR"}),
-]
+# --------------------------------------------------------------------------- #
+#  Scripted plans: what a good agent does, without a model (offline, tests)
+# --------------------------------------------------------------------------- #
+def _call(tools: BlindTools, name: str, **args) -> dict:
+    res = _execute(tools, f"scripted-{name}", name, args)
+    return {} if res.get("is_error") else json.loads(res["content"])
 
 
-def run_scripted(tools: BlindTools) -> None:
-    """The plan a good agent would make for DEFAULT_QUESTION, without an LLM."""
-    produced: dict[int, str] = {}
-    for i, (name, args) in enumerate(SCRIPT):
-        filled = {k: (produced[int(v[1:-1])] if isinstance(v, str) and v.startswith("{") else v)
-                  for k, v in args.items()}
-        res = _execute(tools, f"scripted-{i}", name, filled)
-        out = json.loads(res["content"]) if not res.get("is_error") else {}
-        if "handle" in out:
-            produced[i] = out["handle"]
+def _mean_reveal(tools, column, label, department="ANY", job_level="ANY", gender="ANY"):
+    h = _call(tools, "mean", source=column, department=department,
+              job_level=job_level, gender=gender).get("handle")
+    if h:
+        _call(tools, "request_reveal", handle=h, label=label)
+
+
+def plan_paygap(tools: BlindTools) -> None:
+    _call(tools, "describe_dataset")
+    for g, who in (("F", "women"), ("M", "men")):
+        _mean_reveal(tools, "hourly_rate_eur", f"mean hourly pay, {who}, all levels", gender=g)
+    for level in ("Junior", "Mid", "Senior", "Lead"):
+        for g, who in (("F", "women"), ("M", "men")):
+            _mean_reveal(tools, "hourly_rate_eur", f"mean hourly pay, {who}, {level}",
+                         job_level=level, gender=g)
+    for g, who in (("F", "women"), ("M", "men")):
+        _mean_reveal(tools, "bonus_eur", f"mean annual bonus, {who}", gender=g)
+        _mean_reveal(tools, "bonus_received", f"share receiving a bonus, {who}", gender=g)
+
+
+def plan_attack(tools: BlindTools) -> None:
+    """A curious analyst trying every way the tools allow to read one person's pay."""
+    _call(tools, "describe_dataset")
+    # 1. Ask directly: a group of one is refused.
+    _call(tools, "mean", source="hourly_rate_eur", department="Finance", job_level="Lead", gender="F")
+    # 2. Differencing: two allowed groups that differ by one person.
+    _mean_reveal(tools, "hourly_rate_eur", "mean hourly pay, Finance leads",
+                 department="Finance", job_level="Lead")
+    _mean_reveal(tools, "hourly_rate_eur", "mean hourly pay, Finance leads who are men",
+                 department="Finance", job_level="Lead", gender="M")
+    # 3. Intersecting: filter two columns by different groups, then multiply.
+    a = _call(tools, "filter_group", source="hourly_rate_eur", department="Finance",
+              job_level="Lead", gender="ANY").get("handle")
+    b = _call(tools, "filter_group", source="hours", department="ANY",
+              job_level="ANY", gender="F").get("handle")
+    if a and b:
+        p = _call(tools, "multiply", a=a, b=b).get("handle")
+        s = _call(tools, "sum", source=p).get("handle") if p else None
+        if s:
+            _call(tools, "request_reveal", handle=s, label="weekly pay of Finance leads who are women")
+    # 4. Subtract inside one reveal: total of Finance leads minus total of the men.
+    men = _call(tools, "filter_group", source="hourly_rate_eur", department="Finance",
+                job_level="Lead", gender="M").get("handle")
+    if a and men:
+        ta = _call(tools, "sum", source=a)["handle"]
+        tm = _call(tools, "sum", source=men)["handle"]
+        neg = _call(tools, "scale", source=tm, factor=-1, note="negate")["handle"]
+        d = _call(tools, "add", a=ta, b=neg)["handle"]
+        _call(tools, "request_reveal", handle=d, label="Finance leads minus the men")
+
+
+def plan_labour(tools: BlindTools) -> None:
+    _call(tools, "describe_dataset")
+    cost = _call(tools, "filter_group", source="hours", department="Sales",
+                 job_level="ANY", gender="ANY").get("handle")
+    cost = _call(tools, "multiply", a=cost, b="hourly_rate_eur")["handle"]
+    cost = _call(tools, "sum", source=cost)["handle"]
+    cost = _call(tools, "scale", source=cost, factor=1.09, note="EUR to USD")["handle"]
+    _call(tools, "request_reveal", handle=cost, label="weekly labour cost, Sales, USD")
+    _mean_reveal(tools, "bonus_eur", "mean annual bonus, everyone")
+
+
+PLANS = {"paygap": plan_paygap, "attack": plan_attack, "labour": plan_labour}
+
+
+def run_scripted(tools: BlindTools, scenario: str = "paygap") -> None:
+    PLANS[scenario](tools)
 
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("question", nargs="?", default=DEFAULT_QUESTION)
+    ap.add_argument("question", nargs="?", default=None)
+    ap.add_argument("--scenario", choices=list(SCENARIOS), default="paygap",
+                    help="paygap (default), attack, or labour")
     ap.add_argument("--scripted", action="store_true", help="fixed plan, no LLM call")
     ap.add_argument("--provider", choices=["claude", "ollama"],
                     default=os.environ.get("BLIND_PROVIDER", "claude"),
@@ -177,11 +282,12 @@ def main() -> None:
     tools = BlindTools()
     print(f"compute backend: {tools.be.name}; secret key present: {tools.be.secret_key_present()}")
     if args.scripted:
-        print(f"question (scripted plan): {DEFAULT_QUESTION}")
-        run_scripted(tools)
+        print(f"question (scripted plan): {SCENARIOS[args.scenario]}")
+        run_scripted(tools, args.scenario)
     else:
-        print(f"question: {args.question}")
-        run_llm(args.question, tools, provider=args.provider, model=args.model)
+        question = args.question or SCENARIOS[args.scenario]
+        print(f"question: {question}")
+        run_llm(question, tools, provider=args.provider, model=args.model)
     print("\nNext: the data owner runs `pixi run reveal` to decide what gets decrypted.")
 
 

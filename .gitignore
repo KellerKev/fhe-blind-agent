@@ -5,3 +5,4 @@ store/
 owner_keys/
 .env
 data/employees.csv
+reports/
