@@ -1,0 +1,28 @@
+[workspace]
+name = "fhe-blind-agent"
+description = "An LLM agent that computes on encrypted data it can never read (CKKS via Pyfhel)"
+channels = ["conda-forge"]
+platforms = ["linux-64", "osx-arm64"]
+
+[dependencies]
+python = "3.12.*"
+numpy = ">=1.26,<3"
+# Pyfhel has no wheels for 3.5.0: it compiles itself and its bundled SEAL.
+cmake = ">=3.20"
+cxx-compiler = "*"
+make = "*"
+
+[pypi-dependencies]
+Pyfhel = "==3.5.0"
+anthropic = ">=1.0"
+
+[tasks]
+make-data      = "python -m blind.make_data"
+init           = "python -m blind.owner init"
+agent          = "python -m blind.agent"
+agent-scripted = "python -m blind.agent --scripted"
+requests       = "python -m blind.owner requests"
+reveal         = "python -m blind.owner reveal"
+selftest       = "python -m blind.selftest"
+selftest-plain = { cmd = "python -m blind.selftest", env = { FHE_BACKEND = "plain" } }
+init-plain     = { cmd = "python -m blind.owner init", env = { FHE_BACKEND = "plain" } }
