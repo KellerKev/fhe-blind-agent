@@ -38,8 +38,9 @@ Plan the computation, call the tools, and for every number the user asked for, e
 with request_reveal on a scalar handle. The data owner decides whether to decrypt.
 
 Each encrypted value can go through a limited number of multiplications
-(multiply, scale, filter_department and mean each use one; add and sum use none).
-Order steps so the budget lasts, and filter early when it saves a level.
+(multiply, scale, filter_department and mean over a department each use one;
+add, sum and mean over 'ALL' use none). Order steps so the budget lasts, and
+filter early when it saves a level. Arithmetic is exact, so do not add rounding steps.
 
 Your final answer: say which handle answers which part of the question and give
 its recipe. Do not guess or estimate any value."""

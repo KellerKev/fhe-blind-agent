@@ -56,15 +56,40 @@ def main() -> None:
     except ToolError:
         print("  ok   depth budget enforced as a tool error")
 
+    # Range guard: (hours * rate) * rate * rate could exceed BFV's exact range.
+    try:
+        x = tools.multiply("hours", "hourly_rate_usd")["handle"]
+        x = tools.multiply(x, "hourly_rate_usd")["handle"]
+        tools.multiply(x, "hourly_rate_usd")
+        print("  FAIL possible overflow not refused")
+        failures += 1
+    except ToolError as e:
+        ok = "exact range" in str(e)
+        failures += 0 if ok else 1
+        print(f"  {'ok  ' if ok else 'FAIL'} possible overflow refused before computing")
+
+    # Deepest allowed chain: four multiplications, then decrypt exactly.
+    x = tools.multiply("hours", "hours")["handle"]
+    x = tools.multiply(x, "hours")["handle"]
+    x = tools.multiply(x, "hours")["handle"]
+    x = tools.filter_department(x, "Sales")["handle"]
+    deep_sum = tools.sum(x)["handle"]
+    tools.request_reveal(deep_sum, "sum of hours^4 in Sales (depth check)")
+    owner_be = st.owner_backend()
+    ct = owner_be.ct_from_bytes((st.STORE / "handles" / f"{deep_sum}.ct").read_bytes())
+    budget = owner_be.noise_budget(ct)
+    ok = budget > 10
+    failures += 0 if ok else 1
+    print(f"  {'ok  ' if ok else 'FAIL'} noise budget after 4 multiplications: {budget} bits left")
+
     print("\nreveal")
     results = owner.cmd_reveal(Namespace(yes=True))
     for handle, value, expected in results:
-        rel = abs(value - expected) / max(1.0, abs(expected))
-        ok = rel < 1e-4
+        ok = value == expected
         failures += 0 if ok else 1
-        print(f"  {'ok  ' if ok else 'FAIL'} {handle}: relative error {rel:.1e}")
-    if len(results) != 2:
-        print(f"  FAIL expected 2 revealed values, got {len(results)}")
+        print(f"  {'ok  ' if ok else 'FAIL'} {handle}: decrypted value identical to exact plaintext")
+    if len(results) != 3:
+        print(f"  FAIL expected 3 revealed values, got {len(results)}")
         failures += 1
 
     print(f"\ntemporary files: {_tmp}")

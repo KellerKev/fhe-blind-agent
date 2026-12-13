@@ -1,20 +1,28 @@
-"""Encryption backends behind one small interface.
+"""Exact encrypted integers behind one small interface.
 
-Two implementations share the same methods, so the circuit and the HTTP code
-never touch Pyfhel directly:
+Payroll answers have to be right to the cent, so this project uses BFV, the
+exact-integer FHE scheme, not CKKS (which is approximate). Every value is an
+integer in a fixed unit (tenths of an hour, cents, whole euros); the tools in
+``tools.py`` keep track of the unit as a plaintext denominator.
 
-* ``PyfhelBackend``  - real CKKS encryption (Pyfhel 3.5 on Microsoft SEAL).
-* ``PlainBackend``   - NOT ENCRYPTED. Plain numpy arrays that mimic the same
-  slot layout, rotations and level budget. Use it to check the logic of the
-  circuit and the client/server protocol before Pyfhel is built.
+Two implementations share the same methods:
+
+* ``PyfhelBackend``  - real BFV encryption (Pyfhel 3.5 on Microsoft SEAL).
+* ``PlainBackend``   - NOT ENCRYPTED. Python integers with the same slot
+  layout, rotations, depth limit and plaintext modulus. Use it to check the
+  logic of the tools before Pyfhel is built.
 
 Choose with the environment variable ``FHE_BACKEND`` (``pyfhel`` or ``plain``).
 
-Every multiplication consumes one level of the modulus chain. Pyfhel does not
-bootstrap, so a circuit must fit inside ``depth`` multiplications. This module
-tracks the level itself (and stores it next to serialised ciphertexts) because
-Pyfhel keeps its level counter only in Python memory: a ciphertext loaded from
-bytes forgets it.
+BFV arithmetic is exact modulo the plaintext modulus t. Results are decoded
+into the signed range (-t/2, t/2); anything outside would wrap around
+silently. The tools prevent that by tracking an upper bound for every value
+and refusing operations whose result could leave the range.
+
+Each multiplication consumes noise budget. Pyfhel/SEAL does not bootstrap, so
+the number of multiplications is limited to ``depth``. The counter is kept in
+Python and stored next to every serialised ciphertext, because Pyfhel keeps
+its own counter only in memory.
 """
 
 from __future__ import annotations
@@ -27,26 +35,37 @@ from typing import Any
 
 import numpy as np
 
-# Default parameters: 8192 slots, scale 2^40, four multiplications deep.
+# Default parameters: 8192 slots per row, 50-bit plaintext modulus, four
+# multiplications deep. With n = 16384, four multiplications of any kind leave
+# a comfortable noise margin at t_bits = 50 (checked in selftest).
 DEFAULT_N = 2**14
-DEFAULT_SCALE_BITS = 40
+DEFAULT_T_BITS = 50
 DEFAULT_DEPTH = 4
 
 
 class DepthExceeded(RuntimeError):
-    """Raised when a circuit needs more multiplications than the chain allows."""
+    """Raised when a computation needs more multiplications than the budget allows."""
 
 
 def backend_name() -> str:
     return os.environ.get("FHE_BACKEND", "pyfhel").lower()
 
 
-def create_owner(n: int = DEFAULT_N, scale_bits: int = DEFAULT_SCALE_BITS,
+def sum_rotation_steps(rows: int) -> list[int]:
+    """Rotations a log-depth sum over ``rows`` slots needs: 1, 2, 4, ... below rows."""
+    steps, k = [], 1
+    while k < rows:
+        steps.append(k)
+        k *= 2
+    return steps
+
+
+def create_owner(rows: int, n: int = DEFAULT_N, t_bits: int = DEFAULT_T_BITS,
                  depth: int = DEFAULT_DEPTH):
-    """Create a key-holding backend (client / data owner side)."""
+    """Create a key-holding backend (data owner side) for a table of ``rows`` rows."""
     if backend_name() == "plain":
-        return PlainBackend.create(n=n, scale_bits=scale_bits, depth=depth)
-    return PyfhelBackend.create(n=n, scale_bits=scale_bits, depth=depth)
+        return PlainBackend.create(n=n, t_bits=t_bits, depth=depth, rows=rows)
+    return PyfhelBackend.create(n=n, t_bits=t_bits, depth=depth, rows=rows)
 
 
 def from_public(bundle: dict[str, bytes]):
@@ -57,41 +76,50 @@ def from_public(bundle: dict[str, bytes]):
     return PyfhelBackend.from_public(bundle)
 
 
+def _int_vector(vec, slots: int) -> np.ndarray:
+    vec = np.asarray(vec).ravel()
+    if vec.size > slots:
+        raise ValueError(f"vector of {vec.size} values exceeds {slots} slots")
+    out = np.zeros(slots, dtype=np.int64)
+    for i, v in enumerate(vec):
+        iv = int(v)
+        if iv != v:
+            raise ValueError(f"BFV encodes integers only, got {v!r}")
+        out[i] = iv
+    return out
+
+
 # --------------------------------------------------------------------------- #
-#  Real encryption: Pyfhel / SEAL CKKS
+#  Real encryption: Pyfhel / SEAL BFV
 # --------------------------------------------------------------------------- #
 class PyfhelBackend:
-    """CKKS through Pyfhel, with explicit level and scale management.
+    """BFV through Pyfhel: exact integer arithmetic on encrypted vectors."""
 
-    Pyfhel's operator overloads (``ct * arr``) align scales lazily and track
-    levels only in Python. To keep behaviour predictable across processes,
-    every operation here rescales immediately after a multiplication and
-    keeps all ciphertexts at scale 2^scale_bits.
-    """
-
-    name = "pyfhel-ckks"
+    name = "pyfhel-bfv (exact integers)"
 
     def __init__(self, he, meta: dict[str, Any], has_secret: bool):
         self.he = he
         self.meta = meta
-        self.scale = float(2 ** meta["scale_bits"])
         self.depth = meta["depth"]
         self.slots = meta["slots"]
+        self.t = meta["t"]
         self.has_secret = has_secret
 
     # -- key generation and public export ------------------------------------
     @classmethod
-    def create(cls, n: int, scale_bits: int, depth: int) -> "PyfhelBackend":
+    def create(cls, n: int, t_bits: int, depth: int, rows: int) -> "PyfhelBackend":
         from Pyfhel import Pyfhel
 
         he = Pyfhel()
-        he.contextGen(scheme="ckks", n=n, scale=2**scale_bits,
-                      qi_sizes=[60] + [scale_bits] * depth + [60])
+        he.contextGen(scheme="bfv", n=n, t_bits=t_bits, sec=128)
         he.keyGen()
         he.relinKeyGen()
-        he.rotateKeyGen()  # power-of-two steps; other steps are composed
-        meta = {"backend": "pyfhel", "n": n, "slots": n // 2,
-                "scale_bits": scale_bits, "depth": depth}
+        # Only the steps a sum over the table needs. Keys for every power of two
+        # up to n/2 would be about four times larger.
+        steps = sum_rotation_steps(rows)
+        he.rotateKeyGen(steps)
+        meta = {"backend": "pyfhel-bfv", "n": n, "slots": n // 2,
+                "t": int(he.t), "depth": depth, "rotation_steps": steps}
         return cls(he, meta, has_secret=True)
 
     def export_public(self) -> dict[str, bytes]:
@@ -121,101 +149,73 @@ class PyfhelBackend:
         he.from_bytes_public_key(bundle["public_key"])
         he.from_bytes_relin_key(bundle["relin_key"])
         he.from_bytes_rotate_key(bundle["rotate_key"])
-        # Note: a context loaded from bytes has Pyfhel's default scale = 1.
-        # We never rely on it; every encode below passes the scale explicitly.
         return cls(he, meta, has_secret=False)
 
     def secret_key_present(self) -> bool:
         return not self.he.is_secret_key_empty()
 
     # -- helpers --------------------------------------------------------------
-    def _pad(self, vec) -> np.ndarray:
-        vec = np.asarray(vec, dtype=np.float64).ravel()
-        if vec.size > self.slots:
-            raise ValueError(f"vector of {vec.size} values exceeds {self.slots} slots")
-        out = np.zeros(self.slots, dtype=np.float64)
-        out[: vec.size] = vec
-        return np.ascontiguousarray(out)
+    def _check_budget(self, *cts) -> int:
+        lvl = max(c.mod_level for c in cts)
+        if lvl >= self.depth:
+            raise DepthExceeded(f"no multiplications left (used {lvl} of {self.depth})")
+        return lvl + 1
 
-    def _plain_at(self, ct, vec):
-        """Encode ``vec`` at the ciphertext's scale and level."""
-        pt = self.he.encodeFrac(self._pad(vec), scale=float(ct.scale))
-        for _ in range(ct.mod_level):
-            self.he.mod_switch_to_next_ptxt(pt, in_new_ptxt=False)
-        return pt
+    def _encode(self, vec):
+        return self.he.encodeInt(_int_vector(vec, self.slots))
 
-    def _after_mult(self, ct, relin: bool):
-        if relin:
-            self.he.relinearize(ct)
-        # Pyfhel already bumped ct.mod_level inside multiply*/square; the
-        # rescale moves SEAL to the same level.
-        self.he.rescale_to_next(ct)
-        ct.round_scale()
-        if ct.mod_level > self.depth:
-            raise DepthExceeded(f"circuit deeper than {self.depth} multiplications")
-        return ct
-
-    def _check_budget(self, ct):
-        if ct.mod_level >= self.depth:
-            raise DepthExceeded(
-                f"no multiplications left (used {ct.mod_level} of {self.depth})")
-
-    def _align(self, a, b):
-        """Bring two ciphertexts to the same level by mod switching."""
-        from Pyfhel import PyCtxt
-
-        if a.mod_level == b.mod_level:
-            return a, b
-        lo, hi = (a, b) if a.mod_level < b.mod_level else (b, a)
-        lo = PyCtxt(copy_ctxt=lo)
-        while lo.mod_level < hi.mod_level:
-            self.he.mod_switch_to_next_ctxt(lo, in_new_ctxt=False)
-        lo.round_scale()
-        return (lo, hi) if a.mod_level < b.mod_level else (hi, lo)
-
-    # -- client-side operations ---------------------------------------------
+    # -- owner operations -----------------------------------------------------
     def encrypt(self, vec):
-        return self.he.encryptFrac(self._pad(vec), scale=self.scale)
+        return self.he.encryptInt(_int_vector(vec, self.slots))
 
     def decrypt(self, ct) -> np.ndarray:
+        """Signed integers in (-t/2, t/2)."""
         if not self.secret_key_present():
             raise PermissionError("this backend holds no secret key")
-        return np.asarray(self.he.decryptFrac(ct))
+        return np.asarray(self.he.decryptInt(ct), dtype=np.int64)
 
-    # -- homomorphic operations (server side) -------------------------------
+    def noise_budget(self, ct) -> int:
+        """Remaining noise budget in bits (needs the secret key)."""
+        return int(self.he.noise_level(ct))
+
+    # -- homomorphic operations (compute side) -------------------------------
     def add(self, a, b):
-        a, b = self._align(a, b)
-        return self.he.add(a, b, in_new_ctxt=True)
+        out = self.he.add(a, b, in_new_ctxt=True)
+        out.mod_level = max(a.mod_level, b.mod_level)
+        return out
 
     def sub(self, a, b):
-        a, b = self._align(a, b)
-        return self.he.sub(a, b, in_new_ctxt=True)
+        out = self.he.sub(a, b, in_new_ctxt=True)
+        out.mod_level = max(a.mod_level, b.mod_level)
+        return out
 
     def add_plain(self, ct, vec):
-        return self.he.add_plain(ct, self._plain_at(ct, vec), in_new_ctxt=True)
+        out = self.he.add_plain(ct, self._encode(vec), in_new_ctxt=True)
+        out.mod_level = ct.mod_level
+        return out
 
     def mul_plain(self, ct, vec):
-        self._check_budget(ct)
-        pt = self.he.encodeFrac(self._pad(vec), scale=self.scale)
-        for _ in range(ct.mod_level):
-            self.he.mod_switch_to_next_ptxt(pt, in_new_ptxt=False)
-        out = self.he.multiply_plain(ct, pt, in_new_ctxt=True)
-        return self._after_mult(out, relin=False)
+        lvl = self._check_budget(ct)
+        out = self.he.multiply_plain(ct, self._encode(vec), in_new_ctxt=True)
+        out.mod_level = lvl
+        return out
+
+    def mul_const(self, ct, c: int):
+        """Multiply every slot by one integer constant (counts as a multiplication)."""
+        return self.mul_plain(ct, np.full(self.slots, int(c), dtype=np.int64))
 
     def mul(self, a, b):
-        a, b = self._align(a, b)
-        self._check_budget(a)
+        lvl = self._check_budget(a, b)
         out = self.he.multiply(a, b, in_new_ctxt=True)
-        return self._after_mult(out, relin=True)
-
-    def square(self, ct):
-        self._check_budget(ct)
-        out = self.he.square(ct, in_new_ctxt=True)
-        return self._after_mult(out, relin=True)
+        self.he.relinearize(out)
+        out.mod_level = lvl
+        return out
 
     def rotate(self, ct, k: int):
-        """Rotate left by k slots (k < 0 rotates right)."""
-        return self.he.rotate(ct, int(k), in_new_ctxt=True)
+        """Rotate left by k slots within the first row (k < 0 rotates right)."""
+        out = self.he.rotate(ct, int(k), in_new_ctxt=True)
+        out.mod_level = ct.mod_level
+        return out
 
     def level(self, ct) -> int:
         return int(ct.mod_level)
@@ -234,34 +234,35 @@ class PyfhelBackend:
 
 
 # --------------------------------------------------------------------------- #
-#  No encryption: numpy stand-in with the same interface
+#  No encryption: Python integers with the same interface
 # --------------------------------------------------------------------------- #
 class _PlainCt:
     __slots__ = ("v", "level")
 
-    def __init__(self, v: np.ndarray, level: int = 0):
+    def __init__(self, v: list[int], level: int = 0):
         self.v = v
         self.level = level
 
 
 class PlainBackend:
-    """NOT ENCRYPTED. Same slots, rotations and depth limit as CKKS."""
+    """NOT ENCRYPTED. Same slots, rotations, depth limit and modulus as BFV."""
 
-    name = "plain-numpy (NOT ENCRYPTED)"
+    name = "plain-integers (NOT ENCRYPTED)"
+    # A 50-bit prime of the same kind BFV uses (t = 1 mod 2n), so range
+    # refusals behave identically.
+    T = 1125899904679937
 
     def __init__(self, meta: dict[str, Any], has_secret: bool):
         self.meta = meta
         self.slots = meta["slots"]
         self.depth = meta["depth"]
+        self.t = meta["t"]
         self.has_secret = has_secret
-        # A tiny amount of noise so the comparison code is exercised the same
-        # way as with CKKS, which is approximate.
-        self._rng = np.random.default_rng(0)
 
     @classmethod
-    def create(cls, n: int, scale_bits: int, depth: int) -> "PlainBackend":
-        meta = {"backend": "plain", "n": n, "slots": n // 2,
-                "scale_bits": scale_bits, "depth": depth}
+    def create(cls, n: int, t_bits: int, depth: int, rows: int) -> "PlainBackend":
+        meta = {"backend": "plain", "n": n, "slots": n // 2, "t": cls.T, "depth": depth,
+                "rotation_steps": sum_rotation_steps(rows)}
         return cls(meta, has_secret=True)
 
     def export_public(self) -> dict[str, bytes]:
@@ -280,16 +281,13 @@ class PlainBackend:
     def secret_key_present(self) -> bool:
         return self.has_secret
 
-    def _pad(self, vec) -> np.ndarray:
-        vec = np.asarray(vec, dtype=np.float64).ravel()
-        if vec.size > self.slots:
-            raise ValueError(f"vector of {vec.size} values exceeds {self.slots} slots")
-        out = np.zeros(self.slots)
-        out[: vec.size] = vec
-        return out
+    def _vec(self, vec) -> list[int]:
+        return [int(x) for x in _int_vector(vec, self.slots)]
 
-    def _noise(self, v):
-        return v + self._rng.normal(0, 1e-7, v.shape)
+    def _wrap(self, v: list[int]) -> list[int]:
+        """Reduce into the signed range (-t/2, t/2), exactly like BFV decoding."""
+        t, h = self.t, self.t // 2
+        return [((x + h) % t) - h for x in v]
 
     def _mult_level(self, *cts) -> int:
         lvl = max(c.level for c in cts)
@@ -298,45 +296,51 @@ class PlainBackend:
         return lvl + 1
 
     def encrypt(self, vec):
-        return _PlainCt(self._noise(self._pad(vec)))
+        return _PlainCt(self._vec(vec))
 
     def decrypt(self, ct) -> np.ndarray:
         if not self.has_secret:
             raise PermissionError("this backend holds no secret key")
-        return ct.v.copy()
+        return np.array(self._wrap(ct.v), dtype=np.int64)
+
+    def noise_budget(self, ct) -> int:
+        return 999
 
     def add(self, a, b):
-        return _PlainCt(a.v + b.v, max(a.level, b.level))
+        return _PlainCt(self._wrap([x + y for x, y in zip(a.v, b.v)]), max(a.level, b.level))
 
     def sub(self, a, b):
-        return _PlainCt(a.v - b.v, max(a.level, b.level))
+        return _PlainCt(self._wrap([x - y for x, y in zip(a.v, b.v)]), max(a.level, b.level))
 
     def add_plain(self, ct, vec):
-        return _PlainCt(ct.v + self._pad(vec), ct.level)
+        return _PlainCt(self._wrap([x + y for x, y in zip(ct.v, self._vec(vec))]), ct.level)
 
     def mul_plain(self, ct, vec):
-        return _PlainCt(self._noise(ct.v * self._pad(vec)), self._mult_level(ct))
+        lvl = self._mult_level(ct)
+        return _PlainCt(self._wrap([x * y for x, y in zip(ct.v, self._vec(vec))]), lvl)
+
+    def mul_const(self, ct, c: int):
+        return self.mul_plain(ct, np.full(self.slots, int(c), dtype=np.int64))
 
     def mul(self, a, b):
-        return _PlainCt(self._noise(a.v * b.v), self._mult_level(a, b))
-
-    def square(self, ct):
-        return _PlainCt(self._noise(ct.v * ct.v), self._mult_level(ct))
+        lvl = self._mult_level(a, b)
+        return _PlainCt(self._wrap([x * y for x, y in zip(a.v, b.v)]), lvl)
 
     def rotate(self, ct, k: int):
-        return _PlainCt(np.roll(ct.v, -int(k)), ct.level)
+        if int(k) not in self.meta["rotation_steps"]:
+            raise ValueError(f"no rotation key for step {k}")
+        k = int(k) % self.slots
+        return _PlainCt(ct.v[k:] + ct.v[:k], ct.level)
 
     def level(self, ct) -> int:
         return ct.level
 
     def ct_to_bytes(self, ct) -> bytes:
-        buf = io.BytesIO()
-        np.save(buf, ct.v)
-        return struct.pack("<B", ct.level) + buf.getvalue()
+        return struct.pack("<B", ct.level) + json.dumps(ct.v).encode()
 
     def ct_from_bytes(self, data: bytes):
         level = struct.unpack("<B", data[:1])[0]
-        return _PlainCt(np.load(io.BytesIO(data[1:])), level)
+        return _PlainCt(json.loads(data[1:].decode()), level)
 
 
 # --------------------------------------------------------------------------- #

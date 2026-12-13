@@ -11,12 +11,25 @@ The tool surface *is* the privacy policy:
   * vectors (one value per employee) can be computed on but not revealed.
 
 Encrypted columns are packed one value per slot, rows 0..R-1, zeros after.
+
+Exactness: values are encrypted with BFV as integers in a fixed unit (tenths
+of an hour, cents, whole euros). Each handle carries two pieces of plaintext
+metadata that never depend on the data:
+
+  * ``denom``: the real value is the decrypted integer divided by this
+    (0.92 EUR per USD becomes x 23 / 25, a mean becomes a sum / count);
+  * ``bound``: the largest absolute integer the value can reach, derived from
+    the published column limits. An operation whose bound would leave BFV's
+    exact range is refused, so a result can never wrap around silently.
 """
 
 from __future__ import annotations
 
 import json
+import math
 import time
+from decimal import Decimal
+from fractions import Fraction
 
 import numpy as np
 
@@ -80,7 +93,8 @@ TOOLS = [
         "name": "scale",
         "description": (
             "Multiply a vector or scalar by a known plaintext constant, such as an "
-            "exchange rate or a unit conversion. Uses one multiplication level."
+            "exchange rate or a unit conversion (at most 6 decimals). Uses one "
+            "multiplication level."
         ),
         "input_schema": {
             "type": "object",
@@ -128,7 +142,7 @@ TOOLS = [
         "description": (
             "Average a per-employee vector over one department, or over everyone with "
             "department 'ALL'. Same group-size rule as filter_department. Uses one "
-            "multiplication level. Returns a scalar handle."
+            "multiplication level for a department, none for 'ALL'. Returns a scalar handle."
         ),
         "input_schema": {
             "type": "object",
@@ -181,7 +195,9 @@ class BlindTools:
         """Return (ciphertext, meta) for a column name or handle id."""
         if ref in self.plain["encrypted_columns"]:
             ct = self.be.ct_from_bytes((st.STORE / "columns" / f"{ref}.ct").read_bytes())
-            return ct, {"kind": "vector", "recipe": ref, "tree": {"op": "column", "name": ref}}
+            return ct, {"kind": "vector", "recipe": ref, "tree": {"op": "column", "name": ref},
+                        "denom": self.plain["denominators"][ref],
+                        "bound": self.plain["bounds"][ref]}
         p = st.STORE / "handles" / f"{ref}.json"
         if not p.exists():
             known = ", ".join(self.plain["encrypted_columns"])
@@ -192,11 +208,11 @@ class BlindTools:
         ct = self.be.ct_from_bytes((st.STORE / "handles" / f"{ref}.ct").read_bytes())
         return ct, meta
 
-    def _save(self, ct, kind: str, recipe: str, tree: dict) -> dict:
+    def _save(self, ct, kind: str, recipe: str, tree: dict, denom: int, bound: int) -> dict:
         hid = self._next_id()
         levels_left = self.be.depth - self.be.level(ct)
         meta = {"handle": hid, "kind": kind, "recipe": recipe, "tree": tree,
-                "levels_left": levels_left}
+                "levels_left": levels_left, "denom": int(denom), "bound": int(bound)}
         (st.STORE / "handles" / f"{hid}.ct").write_bytes(self.be.ct_to_bytes(ct))
         (st.STORE / "handles" / f"{hid}.json").write_text(json.dumps(meta, indent=2))
         return {"handle": hid, "kind": kind, "recipe": recipe, "levels_left": levels_left}
@@ -212,6 +228,31 @@ class BlindTools:
     def _need(self, meta: dict, kind: str, what: str) -> None:
         if meta["kind"] != kind:
             raise ToolError(f"{what} needs a {kind}, got a {meta['kind']} ({meta['recipe']})")
+
+    def _check_range(self, bound: int, what: str) -> int:
+        """Refuse anything that could leave BFV's exact range (-t/2, t/2)."""
+        limit = (self.be.t - 1) // 2
+        if bound > limit:
+            raise ToolError(
+                f"refused: {what} could reach {bound:.3e} in internal units, beyond the exact "
+                f"range of {limit:.3e}; the result could be wrong. Use fewer multiplications "
+                "or a smaller factor.")
+        return bound
+
+    def _match_denoms(self, ca, ma, cb, mb):
+        """Bring two values to a common denominator (integer constant multiplications)."""
+        da, db = ma["denom"], mb["denom"]
+        if da == db:
+            return ca, ma["bound"], cb, mb["bound"], da
+        common = da * db // math.gcd(da, db)
+        ba, bb = ma["bound"], mb["bound"]
+        if common != da:
+            ba = self._check_range(ba * (common // da), "aligning the units")
+            ca = self._guard(self.be.mul_const, ca, common // da)
+        if common != db:
+            bb = self._check_range(bb * (common // db), "aligning the units")
+            cb = self._guard(self.be.mul_const, cb, common // db)
+        return ca, ba, cb, bb, common
 
     def _guard(self, fn, *args):
         try:
@@ -235,7 +276,8 @@ class BlindTools:
             "levels_per_fresh_column": self.be.depth,
             "min_group_size": MIN_GROUP,
             "note": "You can compute on encrypted columns but never read them. "
-                    "Use request_reveal for the final scalars.",
+                    "Use request_reveal for the final scalars. Arithmetic is exact "
+                    "(encrypted integers), so revealed numbers are not rounded.",
         }
 
     def multiply(self, a: str, b: str) -> dict:
@@ -243,32 +285,43 @@ class BlindTools:
         cb, mb = self._load(b)
         self._need(ma, "vector", "multiply")
         self._need(mb, "vector", "multiply")
+        bound = self._check_range(ma["bound"] * mb["bound"], "this product")
         ct = self._guard(self.be.mul, ca, cb)
         return self._save(ct, "vector", f"({ma['recipe']} * {mb['recipe']})",
-                          {"op": "multiply", "args": [ma["tree"], mb["tree"]]})
+                          {"op": "multiply", "args": [ma["tree"], mb["tree"]]},
+                          ma["denom"] * mb["denom"], bound)
 
     def add(self, a: str, b: str) -> dict:
         ca, ma = self._load(a)
         cb, mb = self._load(b)
         if ma["kind"] != mb["kind"]:
             raise ToolError(f"cannot add a {ma['kind']} and a {mb['kind']}")
+        ca, ba, cb, bb, denom = self._match_denoms(ca, ma, cb, mb)
+        bound = self._check_range(ba + bb, "this sum")
         ct = self.be.add(ca, cb)
         return self._save(ct, ma["kind"], f"({ma['recipe']} + {mb['recipe']})",
-                          {"op": "add", "args": [ma["tree"], mb["tree"]]})
+                          {"op": "add", "args": [ma["tree"], mb["tree"]]}, denom, bound)
 
     def scale(self, source: str, factor: float, note: str) -> dict:
         c, m = self._load(source)
-        width = self.rows if m["kind"] == "vector" else 1
-        ct = self._guard(self.be.mul_plain, c, np.full(width, float(factor)))
+        exact = Fraction(Decimal(repr(float(factor))))
+        if exact.denominator > 10**6:
+            raise ToolError("give the factor with at most 6 decimals")
+        bound = self._check_range(m["bound"] * abs(exact.numerator), "this scaled value")
+        ct = self._guard(self.be.mul_const, c, exact.numerator)
         return self._save(ct, m["kind"], f"{m['recipe']} * {factor} [{note}]",
-                          {"op": "scale", "factor": float(factor), "args": [m["tree"]]})
+                          {"op": "scale", "factor": str(Decimal(repr(float(factor)))),
+                           "args": [m["tree"]]},
+                          m["denom"] * exact.denominator, bound)
 
     def filter_department(self, source: str, department: str) -> dict:
         c, m = self._load(source)
         self._need(m, "vector", "filter_department")
-        ct = self._guard(self.be.mul_plain, c, self._mask(department))
+        mask = self._mask(department).astype(np.int64)
+        ct = self._guard(self.be.mul_plain, c, mask)
         return self._save(ct, "vector", f"{m['recipe']} where department = {department}",
-                          {"op": "filter", "department": department, "args": [m["tree"]]})
+                          {"op": "filter", "department": department, "args": [m["tree"]]},
+                          m["denom"], m["bound"])
 
     def _sum_slots(self, ct):
         k = 1
@@ -280,17 +333,25 @@ class BlindTools:
     def sum(self, source: str) -> dict:
         c, m = self._load(source)
         self._need(m, "vector", "sum")
+        bound = self._check_range(m["bound"] * self.rows, "this total")
         return self._save(self._sum_slots(c), "scalar", f"sum({m['recipe']})",
-                          {"op": "sum", "args": [m["tree"]]})
+                          {"op": "sum", "args": [m["tree"]]}, m["denom"], bound)
 
     def mean(self, source: str, department: str) -> dict:
         c, m = self._load(source)
         self._need(m, "vector", "mean")
-        mask = np.ones(self.rows) if department == "ALL" else self._mask(department)
-        weights = mask / mask.sum()  # the count is plaintext metadata
-        ct = self._sum_slots(self._guard(self.be.mul_plain, c, weights))
+        if department == "ALL":
+            count = self.rows
+        else:
+            mask = self._mask(department).astype(np.int64)
+            count = int(mask.sum())
+            c = self._guard(self.be.mul_plain, c, mask)
+        # Encrypted sum; the count is plaintext metadata and goes into the denominator.
+        bound = self._check_range(m["bound"] * count, "this total")
+        ct = self._sum_slots(c)
         return self._save(ct, "scalar", f"mean({m['recipe']}, department = {department})",
-                          {"op": "mean", "department": department, "args": [m["tree"]]})
+                          {"op": "mean", "department": department, "args": [m["tree"]]},
+                          m["denom"] * count, bound)
 
     def request_reveal(self, handle: str, label: str) -> dict:
         _, m = self._load(handle)
@@ -315,24 +376,28 @@ class BlindTools:
 # --------------------------------------------------------------------------- #
 #  The owner can recompute any recipe on the plaintext table for comparison.
 # --------------------------------------------------------------------------- #
-def evaluate_plain(tree: dict, table: dict[str, np.ndarray], depts: list[str]):
+def evaluate_plain(tree: dict, table: dict[str, list[Fraction]], depts: list[str]):
+    """Exact recomputation with fractions: per-employee lists or one Fraction."""
     op = tree["op"]
     if op == "column":
-        return table[tree["name"]]
+        return list(table[tree["name"]])
     args = [evaluate_plain(t, table, depts) for t in tree.get("args", [])]
+
+    def each(f, *xs):
+        return f(*xs) if not isinstance(xs[0], list) else [f(*v) for v in zip(*xs)]
+
     if op == "multiply":
-        return args[0] * args[1]
+        return each(lambda x, y: x * y, args[0], args[1])
     if op == "add":
-        return args[0] + args[1]
+        return each(lambda x, y: x + y, args[0], args[1])
     if op == "scale":
-        return args[0] * tree["factor"]
+        k = Fraction(Decimal(tree["factor"]))
+        return each(lambda x: x * k, args[0])
     if op == "filter":
-        return args[0] * np.array([d == tree["department"] for d in depts], dtype=float)
+        return [x if d == tree["department"] else Fraction(0) for x, d in zip(args[0], depts)]
     if op == "sum":
-        return float(np.sum(args[0]))
+        return sum(args[0], Fraction(0))
     if op == "mean":
-        if tree["department"] == "ALL":
-            return float(np.mean(args[0]))
-        sel = np.array([d == tree["department"] for d in depts])
-        return float(np.mean(args[0][sel]))
+        sel = [x for x, d in zip(args[0], depts) if tree["department"] in ("ALL", d)]
+        return sum(sel, Fraction(0)) / len(sel)
     raise ValueError(f"unknown op {op}")

@@ -16,8 +16,8 @@ import csv
 import json
 import shutil
 import sys
-
-import numpy as np
+from decimal import Decimal
+from fractions import Fraction
 
 from . import backend as fhe
 from . import store as st
@@ -27,13 +27,40 @@ ENCRYPTED = ["hours", "hourly_rate_usd", "bonus_eur"]
 PLAIN = ["employee_id", "department"]
 UNITS = {"hours": "hours per week", "hourly_rate_usd": "USD per hour", "bonus_eur": "EUR per year"}
 
+# Values are encrypted as exact integers in these units. Both tables are
+# published to the compute side: they describe the schema, not the data.
+DENOMINATORS = {"hours": 10, "hourly_rate_usd": 100, "bonus_eur": 1}   # tenths, cents, euros
+LIMITS = {"hours": 100, "hourly_rate_usd": 1000, "bonus_eur": 1_000_000}  # largest allowed value
+
 
 def read_table():
+    """Return rows, exact values (Fractions) per encrypted column, plaintext columns."""
     with st.DATA.open() as f:
         rows = list(csv.DictReader(f))
-    table = {c: np.array([float(r[c]) for r in rows]) for c in ENCRYPTED}
+    table = {c: [Fraction(Decimal(r[c])) for r in rows] for c in ENCRYPTED}
     plain = {c: [r[c] for r in rows] for c in PLAIN}
     return rows, table, plain
+
+
+def to_units(column: str, values: list[Fraction]) -> list[int]:
+    """Exact conversion to integers; refuses values that do not fit the schema."""
+    out = []
+    for v in values:
+        scaled = v * DENOMINATORS[column]
+        if scaled.denominator != 1:
+            sys.exit(f"{column}: {float(v)} has more decimals than the unit 1/{DENOMINATORS[column]}")
+        if abs(v) > LIMITS[column]:
+            sys.exit(f"{column}: {float(v)} exceeds the published limit {LIMITS[column]}")
+        out.append(int(scaled))
+    return out
+
+
+def fmt_exact(x: Fraction) -> str:
+    """Exact decimal if it terminates within 6 places, else rounded with the fraction."""
+    for places in range(0, 7):
+        if (x * 10**places).denominator == 1:
+            return f"{x:,.{places}f}" if places else f"{int(x):,}"
+    return f"{float(x):,.6f}... (exactly {x.numerator}/{x.denominator})"
 
 
 def cmd_init(args) -> None:
@@ -45,16 +72,19 @@ def cmd_init(args) -> None:
         shutil.rmtree(st.STORE)
     rows, table, plain = read_table()
 
-    be = fhe.create_owner()
+    be = fhe.create_owner(rows=len(rows))
     st.save_public(be.export_public())
     st.KEYS.mkdir(parents=True, exist_ok=True)
     (st.KEYS / "secret.bin").write_bytes(be.export_secret())
 
     (st.STORE / "columns").mkdir(parents=True, exist_ok=True)
     for c in ENCRYPTED:
-        (st.STORE / "columns" / f"{c}.ct").write_bytes(be.ct_to_bytes(be.encrypt(table[c])))
+        ints = to_units(c, table[c])
+        (st.STORE / "columns" / f"{c}.ct").write_bytes(be.ct_to_bytes(be.encrypt(ints)))
     (st.STORE / "plain.json").write_text(json.dumps({
         "rows": len(rows), "columns": plain, "encrypted_columns": ENCRYPTED, "units": UNITS,
+        "denominators": DENOMINATORS,
+        "bounds": {c: LIMITS[c] * DENOMINATORS[c] for c in ENCRYPTED},
     }, indent=2))
 
     print(f"backend: {be.name}")
@@ -82,7 +112,7 @@ def cmd_requests(args) -> None:
         print(f"[{r['status']:<8}] {r['handle']:<4} {r['label']}\n           recipe: {r['recipe']}")
 
 
-def cmd_reveal(args) -> list[tuple[str, float, float]]:
+def cmd_reveal(args) -> list[tuple[str, Fraction, Fraction]]:
     be = st.owner_backend()
     _, table, plain = read_table()
     reqs = _requests()
@@ -98,11 +128,12 @@ def cmd_reveal(args) -> list[tuple[str, float, float]]:
             continue
         meta = json.loads((st.STORE / "handles" / f"{r['handle']}.json").read_text())
         ct = be.ct_from_bytes((st.STORE / "handles" / f"{r['handle']}.ct").read_bytes())
-        value = float(be.decrypt(ct)[0])
+        value = Fraction(int(be.decrypt(ct)[0]), meta["denom"])
         expected = evaluate_plain(meta["tree"], table, plain["department"])
         r["status"] = "revealed"
-        print(f"  decrypted:              {value:,.4f}")
-        print(f"  plaintext recomputation: {expected:,.4f}   (difference {abs(value-expected):.1e})")
+        print(f"  decrypted:               {fmt_exact(value)}")
+        print(f"  plaintext recomputation: {fmt_exact(expected)}   "
+              + ("(identical)" if value == expected else f"(DIFFERENT by {float(value - expected):.3g})"))
         results.append((r["handle"], value, expected))
     _write_requests(reqs)
     if not results:
