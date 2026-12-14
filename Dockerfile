@@ -4,6 +4,7 @@
 #   docker run --rm -it fhe-blind                                   # scripted demo, no AI
 #   docker run --rm -it fhe-blind demo --provider ollama --fast     # Ollama on the host
 #   docker run --rm -it -e MISTRAL_API_KEY fhe-blind demo --provider mistral --fast
+#   docker run --rm -p 8000:8000 fhe-blind ui --host 0.0.0.0         # browser demo: http://localhost:8000
 #
 # Ollama on the host is reached at host.docker.internal (Docker Desktop, Rancher
 # Desktop, OrbStack; on Linux add --add-host=host.docker.internal:host-gateway).
@@ -21,9 +22,11 @@ RUN pixi install --locked && rm -rf /root/.cache \
     && pixi run python -c "from Pyfhel import Pyfhel; Pyfhel()"
 
 COPY blind ./blind
+COPY docs/logo.svg ./docs/logo.svg
 RUN pixi run make-data
 
 ENV OLLAMA_HOST=http://host.docker.internal:11434 \
     PYTHONUNBUFFERED=1
+EXPOSE 8000
 ENTRYPOINT ["pixi", "run", "--locked"]
 CMD ["demo", "--fast"]

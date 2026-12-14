@@ -76,6 +76,25 @@ A made-up company with 200 employees (no real people):
 
 It works with the AI you already use: ChatGPT (via Codex), Claude, Mistral, a model on your own computer through Ollama, and more. See [Try it](#try-it). What it can't do yet is listed under [Limits](#limits).
 
+## Try it in your browser
+
+No terminal skills needed after the first start. The browser demo goes through the same five steps with buttons, in plain language, and shows the AI's work as it happens.
+
+```bash
+pixi run ui                # then open http://127.0.0.1:8000
+# or with Docker:
+docker build -t fhe-blind . && docker run --rm -p 8000:8000 fhe-blind ui --host 0.0.0.0
+```
+
+![The browser demo: HR's inbox with refused privacy attacks, and the pay-gap report](docs/ui.png)
+
+- **▶ Play the whole demo** runs every step on its own, which is good for a meeting. Opening `http://127.0.0.1:8000/?autoplay` starts it straight away.
+- **Who plays the AI?** "Scripted" works offline. Any provider from [Try it](#try-it) can be picked instead. API keys stay in environment variables on the machine running `pixi run ui`; the page only names the variable.
+- **HR's inbox:** open or refuse each request yourself, or open all the safe ones at once. Each opened figure is checked against the original spreadsheet.
+- The counter at the top shows how many salaries the AI has seen. It stays at 0.
+
+The page runs on your own machine and only listens on `127.0.0.1`.
+
 ---
 
 ## See it run
@@ -215,6 +234,7 @@ Pick the row that matches what you have. Every path uses the same blind tools, s
 
 | You have | Run | Details |
 |---|---|---|
+| A browser, nothing else | `pixi run ui`, then open http://127.0.0.1:8000 | [Browser](#try-it-in-your-browser) |
 | No AI at all | `pixi run try` or `docker run --rm -it fhe-blind` | [No AI](#no-ai-scripted) |
 | Ollama on this machine | `pixi run demo-live` | [Your own agent loop](#your-own-agent-loop) |
 | Ollama on another machine | `OLLAMA_HOST=http://gpu-box:11434 pixi run demo-live` | same |
@@ -250,6 +270,7 @@ docker build -t fhe-blind .
 docker run --rm -it fhe-blind                                      # scripted demo
 docker run --rm -it fhe-blind demo --provider ollama --fast        # Ollama on the host
 docker run --rm -it -e MISTRAL_API_KEY fhe-blind demo --provider mistral --fast
+docker run --rm -p 8000:8000 fhe-blind ui --host 0.0.0.0             # browser demo
 ```
 
 Inside the container, `OLLAMA_HOST` points at the host (`host.docker.internal`; on Linux add `--add-host=host.docker.internal:host-gateway`).
@@ -390,10 +411,12 @@ blind/mcp_server.py the same tools as an MCP server, for chat subscriptions
 blind/owner.py      HR: keys, encryption, reveal decisions
 blind/report.py     the pay-transparency report (HTML)
 blind/demo.py       the narrated five-act demo
+blind/ui_server.py  the browser demo (FastAPI, streams the agent's calls to the page)
+blind/ui/           the page itself: plain HTML, CSS and JavaScript, no external scripts
 blind/make_data.py  synthetic company
 blind/selftest.py   end-to-end checks, including every attack
 blind/mcp_selftest.py  the MCP server through a real MCP client
-Dockerfile          everything in one Linux image: demo, agent, MCP server
+Dockerfile          everything in one Linux image: demo, agent, MCP server, browser demo
 docs/demo.tape      the README animation (vhs docs/demo.tape)
 ```
 

@@ -8,6 +8,7 @@ Status on 2026-12-14: **runs end to end** on macOS (Apple M4, osx-arm64) and in 
 2. **BFV, exact integers** (see *Exactness* below). Every reveal is identical to an exact recomputation.
 3. **Pay-transparency scenario:** 200 synthetic employees with job level and gender, group filters, the reveal auditor, the HTML report, and the narrated demo.
 4. **Many ways to try it:** Chat Completions providers (OpenAI, Mistral, Nebius, OpenRouter, any compatible server), Ollama on other hosts or Ollama Cloud, an MCP server for chat subscriptions (Claude Code, Claude Desktop, Codex, Mistral Vibe, Cursor, VS Code), and a Dockerfile.
+5. **Browser demo** for people who don't use a terminal: `pixi run ui` (FastAPI plus a plain HTML page).
 
 ## What was checked
 
@@ -27,6 +28,7 @@ Status on 2026-12-14: **runs end to end** on macOS (Apple M4, osx-arm64) and in 
 | Ollama Cloud, both paths | Chat Completions (`compat`, https://ollama.com/v1, `mistral-large-4`): 14 figures in 34 s; Messages (`ollama`, `glm-5.4`): 14 in 38 s; all exact. Found and fixed: the Anthropic SDK refuses both `api_key` and `auth_token`, so a single explicit `api_key` is passed (sent as Bearer; also keeps `ANTHROPIC_API_KEY` from being read) |
 | `openai`, `mistral`, `nebius`, `openrouter` presets | not run (no keys); they share the Chat Completions code path tested against Ollama Cloud. Error paths checked |
 | `agent` with Claude Opus 5.5 | **not run yet** (no API credentials on this machine) |
+| Browser demo (`pixi run ui`) | every step through the HTTP API: encrypt (200 rows, no secret key in `store/`), scripted agent (29 calls), attack (3 flagged), single decisions, open-all-safe (15 exact, 3 refused), report. Live agent through the page with Ollama `qwen4:35b-a3b`: 29 calls in 85 s, 14 figures, all exact. Light and dark mode checked with headless Chrome, including `?autoplay` |
 | Linux build | Docker images for linux-aarch64 and linux-64 (amd64 emulated on the M4: 8 min build, 50 s selftest): `selftest`, `mcp-selftest`, the scripted demo and the demo with Ollama on the host all pass |
 
 Two bugs found by the live model and fixed:
@@ -66,7 +68,8 @@ Two bugs found by the live model and fixed:
 - **Chat Completions:** `--provider openai|mistral|nebius|openrouter|compat` in `agent.OPENAI_COMPATIBLE` (base URL, key env var, default model). Only Mistral has a default model (`mistral-medium-latest`); the others need `--model`. `strict` is sent only to OpenAI; Mistral gets `name` on tool messages. Keys are read only from the chosen provider's env var, never `ANTHROPIC_API_KEY` or `OPENAI_BASE_URL`.
 - **MCP:** `pixi run mcp` (stdio) or `mcp-http` (127.0.0.1:8765). It's the low-level server from `mcp` 2.x, so `tools.TOOLS` schemas are served unchanged. Stdout is redirected to stderr during tool calls to keep the protocol clean. `pixi run mcp-config` prints snippets with absolute paths.
 - **Docker:** `docker build -t fhe-blind .`; the entrypoint is `pixi run`, so `docker run … fhe-blind agent --provider mistral` works. SEAL's build needs `git` (it clones MSGSL), which the image installs. On Linux it also needs a plain `ar`: pixi.toml adds conda-forge `binutils` for the Linux targets, because without it Pyfhel builds "successfully" with a `libAfhel.so` missing every SEAL symbol. The image runs an import check so that failure shows up at build time.
-- **README media:** `docs/demo.gif` comes from `vhs docs/demo.tape` (uses `demo --pace 0.12 --clear`); `docs/red-team.svg` and `docs/hr-review.svg` come from `demo --fast --record DIR` (acts 3 and 4). Regenerate both after changing the demo's output.
+- **Browser demo:** `pixi run ui` serves `blind/ui/` on 127.0.0.1:8000 (`--host`, `--port`). `/api/run` streams the agent's calls as server-sent events, from the same `run_llm`/`run_chat_completions`/scripted plans as the terminal; one run at a time (409 otherwise). The page names a key's env var, never the key. The browser plays HR too (`/api/decide` calls `owner.decide`), so in this demo all three roles share one process and one machine; the key still lives only in `owner_keys/`, never in `store/`. `?autoplay` plays all five steps. In Docker: `docker run --rm -p 8000:8000 fhe-blind ui --host 0.0.0.0`.
+- **README media:** `docs/demo.gif` comes from `vhs docs/demo.tape` (uses `demo --pace 0.12 --clear`); `docs/red-team.svg` and `docs/hr-review.svg` come from `demo --fast --record DIR` (acts 3 and 4); `docs/ui.png` is a headless-Chrome screenshot of the browser demo after autoplay (steps 4 and 5). Regenerate both after changing the demo's output.
 - **Reset:** `pixi run init --force` resets `store/` (handles and reveal queue); the demo does this itself.
 
 ## Details worth knowing
@@ -79,7 +82,6 @@ Two bugs found by the live model and fixed:
 ## Ideas
 
 - Split processes for real: HR on a laptop, tools plus agent on a server, with `store/` synced. Only `owner_keys/` must never move.
-- Try the MCP server in each client (Claude Code, Codex, Vibe) and note any client quirks.
 - An MCP tool for HR is deliberately missing: reveals must not be reachable by the model.
 - Cross-company salary benchmarking needs threshold or multi-key encryption, so that no single party can decrypt.
 - Add differential privacy (noise on revealed aggregates) as a second layer beyond the auditor's exact-isolation check.

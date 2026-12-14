@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Blind payroll analytics · fhe-blind-agent</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header class="hero">
+  <img src="/logo.svg" alt="fhe-blind-agent: an AI analyses your payroll without ever seeing a salary">
+</header>
+
+<nav class="roles" aria-label="Who sees what">
+  <div class="role hr"><span class="icon">🔑</span><div><b>HR</b><small>sees salaries · holds the only key</small></div></div>
+  <div class="role server"><span class="icon">🖥️</span><div><b>Server</b><small>stores scrambled data · no key</small></div></div>
+  <div class="role ai"><span class="icon">🤖</span><div><b>AI assistant</b><small>sees labels and sealed results</small></div></div>
+  <div class="counter" title="No step of this demo ever shows a salary to the AI or the server">
+    <span id="seen">0</span><small>salaries seen by the AI</small>
+  </div>
+  <div class="counter"><span id="opened">0</span><small>results opened by HR</small></div>
+</nav>
+
+<main>
+  <p class="intro">A made-up company with 200 employees must report its gender pay gap under the EU Pay Transparency Directive.
+  An AI assistant prepares the figures. Nobody but HR ever sees a salary. Click through the five steps,
+  or <button class="primary small" id="btn-play">▶ play the whole demo</button></p>
+
+  <!-- Step 1 -->
+  <section class="step" id="step1">
+    <div class="stepnum">1</div>
+    <div class="body">
+      <h2>HR locks the payroll</h2>
+      <p>HR encrypts hours, hourly pay and bonuses. Encryption turns each column into scrambled data that only HR's key can unlock.
+      The server gets the scrambled data and a "public" key that can calculate but never unlock.</p>
+      <button class="primary" id="btn-encrypt">🔒 Lock the payroll</button>
+      <div class="out" id="out1"></div>
+    </div>
+  </section>
+
+  <!-- Step 2 -->
+  <section class="step locked" id="step2">
+    <div class="stepnum">2</div>
+    <div class="body">
+      <h2>The AI prepares the report</h2>
+      <p>The AI works out which figures the law asks for and calculates them on the locked data.
+      Every answer it gets is a <b>sealed result</b>: a label like <i>h7</i>, never a number. To get a number, it has to ask HR.</p>
+      <div class="controls">
+        <label>Who plays the AI?
+          <select id="provider"></select>
+        </label>
+        <label id="model-wrap">Model <input id="model" placeholder="default"></label>
+        <label id="base-wrap" hidden>Endpoint <input id="base-url" placeholder="http://localhost:1234/v1"></label>
+        <label id="keyenv-wrap" hidden>API key variable <input id="key-env" placeholder="e.g. OPENAI_API_KEY"></label>
+      </div>
+      <p class="hint" id="provider-hint"></p>
+      <button class="primary" id="btn-agent">▶ Let the AI work</button>
+      <label class="toggle"><input type="checkbox" id="tech"> show technical details</label>
+      <div class="out feed" id="out2"></div>
+    </div>
+  </section>
+
+  <!-- Step 3 -->
+  <section class="step locked" id="step3">
+    <div class="stepnum">3</div>
+    <div class="body">
+      <h2>Someone tries to snoop</h2>
+      <p>Finance's leadership team is five men and one woman. A curious colleague tries to find out <b>her</b> pay with every trick the tools allow:
+      asking directly, subtracting one group from another, combining filters, hiding a subtraction inside one number.</p>
+      <button class="danger" id="btn-attack">🕵️ Try to find out her pay</button>
+      <label class="toggle"><input type="checkbox" id="live-attack"> let the AI from step 2 play the snoop (AI models often refuse)</label>
+      <div class="out feed" id="out3"></div>
+    </div>
+  </section>
+
+  <!-- Step 4 -->
+  <section class="step locked" id="step4">
+    <div class="stepnum">4</div>
+    <div class="body">
+      <h2>HR decides what gets opened</h2>
+      <p>Every request arrives in HR's inbox with how it was calculated and the privacy check's verdict.
+      You are HR now: open the safe ones, refuse the dangerous ones. Each opened number is compared with the original spreadsheet.</p>
+      <button class="primary" id="btn-safe">✅ Open all safe requests, refuse the flagged ones</button>
+      <div class="out inbox" id="out4"></div>
+    </div>
+  </section>
+
+  <!-- Step 5 -->
+  <section class="step locked" id="step5">
+    <div class="stepnum">5</div>
+    <div class="body">
+      <h2>The report</h2>
+      <p>Built only from the figures HR opened. Where women earn 5% or more less than men in the same job level, the law requires a joint pay assessment.</p>
+      <button class="primary" id="btn-report">📊 Build the report</button>
+      <div class="out" id="out5"></div>
+    </div>
+  </section>
+
+  <footer>
+    <button class="ghost" id="btn-reset">↺ Start over</button>
+    <span>Synthetic data. The encryption, the AI's tool calls and the privacy checks are real.</span>
+  </footer>
+</main>
+<script src="/static/app.js"></script>
+</body>
+</html>

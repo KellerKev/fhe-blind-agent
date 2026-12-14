@@ -27,6 +27,7 @@ Pyfhel = "==3.5.0"
 anthropic = ">=1.0"
 mcp = ">=2.3, <3"
 openai = ">=2.0"
+fastapi = ">=0.115"
 
 [tasks]
 make-data      = "python -m blind.make_data"
@@ -44,6 +45,7 @@ selftest-plain = { cmd = "python -m blind.selftest", env = { FHE_BACKEND = "plai
 init-plain     = { cmd = "python -m blind.owner init", env = { FHE_BACKEND = "plain" } }
 agent-ollama   = "python -m blind.agent --provider ollama"
 agent-compat   = "python -m blind.agent --provider compat"
+ui             = "python -m blind.ui_server"
 mcp            = "python -m blind.mcp_server"
 mcp-http       = "python -m blind.mcp_server --http"
 mcp-config     = "python -m blind.mcp_server --print-config"

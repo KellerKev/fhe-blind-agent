@@ -115,6 +115,36 @@ def cmd_requests(args) -> None:
             print(f"           WARNING: {r['risk']}")
 
 
+def _decrypt(r: dict, be, table, plain) -> tuple[Fraction, Fraction]:
+    """Decrypt one request's handle and recompute it from the plaintext table."""
+    meta = json.loads((st.STORE / "handles" / f"{r['handle']}.json").read_text())
+    ct = be.ct_from_bytes((st.STORE / "handles" / f"{r['handle']}.ct").read_bytes())
+    value = Fraction(int(be.decrypt(ct)[0]), meta["denom"])
+    return value, evaluate_plain(meta["tree"], table, plain)
+
+
+def decide(index: int, approve: bool) -> dict:
+    """HR's decision on one request (by its position in the queue), for the UI.
+
+    Returns the request; when approved, with the exact value and whether it
+    matches the recomputation from the plaintext table.
+    """
+    reqs = _requests()
+    r = reqs[index]
+    if r["status"] != "pending":
+        return r
+    if not approve:
+        r["status"] = "refused"
+    else:
+        _, table, plain = read_table()
+        value, expected = _decrypt(r, st.owner_backend(), table, plain)
+        r["status"] = "revealed"
+        r["value"] = f"{value.numerator}/{value.denominator}"
+        r["identical"] = value == expected
+    _write_requests(reqs)
+    return r
+
+
 def cmd_reveal(args) -> list[tuple[str, Fraction, Fraction]]:
     """Decide on every pending request.
 
@@ -141,10 +171,7 @@ def cmd_reveal(args) -> list[tuple[str, Fraction, Fraction]]:
             r["status"] = "refused"
             say("  refused" + (" (privacy risk)" if r.get("risk") else ""))
             continue
-        meta = json.loads((st.STORE / "handles" / f"{r['handle']}.json").read_text())
-        ct = be.ct_from_bytes((st.STORE / "handles" / f"{r['handle']}.ct").read_bytes())
-        value = Fraction(int(be.decrypt(ct)[0]), meta["denom"])
-        expected = evaluate_plain(meta["tree"], table, plain)
+        value, expected = _decrypt(r, be, table, plain)
         r["status"] = "revealed"
         r["value"] = f"{value.numerator}/{value.denominator}"
         say(f"  decrypted:               {fmt_exact(value)}")
