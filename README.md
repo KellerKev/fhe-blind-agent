@@ -218,7 +218,9 @@ pixi run reveal            # approve or refuse each request
 pixi run report            # reports/pay_transparency_report.html
 ```
 
-Tested with Claude Code (14 figures queued in 40 s) and Mistral Vibe with a local model (35 s); every figure was exact after reveal.
+Tested with Claude Code (14 figures queued in 40 s), Codex with a ChatGPT sign-in (24 s) and Mistral Vibe with a local model (35 s); every figure was exact after reveal.
+
+Codex asks before each MCP tool call, and `codex exec` rejects those requests outright. `default_tools_approval_mode = "approve"` under `[mcp_servers.fhe-blind]` (included in `pixi run mcp-config`) lets the tools run. That's safe here because no tool can reveal a value.
 
 `pixi run mcp-http` serves the same tools over streamable HTTP at `http://127.0.0.1:8765/mcp`, bound to localhost only. `pixi run mcp-selftest` checks the server through a real MCP client.
 

@@ -131,6 +131,9 @@ codex mcp add {NAME} -- {argv}
 command = "{cmd}"
 args = {toml_args}
 startup_timeout_sec = 60
+# Run the tools without a prompt each time (needed for `codex exec`). Safe here:
+# no tool can reveal a value; reveals go through `pixi run reveal`.
+default_tools_approval_mode = "approve"
 
 # Mistral Vibe - ~/.vibe/config.toml (or ./.vibe/config.toml in a trusted folder)
 [[mcp_servers]]
