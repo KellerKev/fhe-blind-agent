@@ -1,14 +1,38 @@
 # fhe-blind-agent
 
+![License: MIT](https://img.shields.io/badge/license-MIT-blue) ![Python 3.12](https://img.shields.io/badge/python-3.12-blue) ![Encryption: BFV, exact](https://img.shields.io/badge/encryption-BFV%2C%20exact-2ea44f) ![Works with: any LLM or MCP client](https://img.shields.io/badge/works%20with-any%20LLM%20%C2%B7%20MCP-8250df)
+
 **An AI agent prepares a pay-transparency report on payroll data that neither it nor the server can read.**
 
 HR encrypts the payroll. An AI agent plans the analysis and computes on the ciphertext through a small set of tools. Every tool hands back a sealed result, never a number. HR decides which results to open, and every opened number is exact. Attempts to single out an individual are refused, including the clever ones.
+
+![The five-act demo: encrypt, compute blind, red team, HR review, report](docs/demo.gif)
 
 ```bash
 pixi run try        # or: docker build -t fhe-blind . && docker run --rm -it fhe-blind
 ```
 
-![Pay transparency report generated from encrypted data](docs/report.png)
+Works with Claude, ChatGPT/Codex, Mistral, Ollama (local or cloud), Nebius, OpenRouter, LM Studio and anything else that speaks the Anthropic or OpenAI API, or MCP. See [Try it](#try-it).
+
+### Who sees what
+
+| | The AI agent | The server | HR |
+|---|---|---|---|
+| Senior women's mean hourly pay | `h7 = mean(hourly_rate_eur, job_level = Senior, gender = F)` | `be 1b 16 30 d8 09 d4 51 …` (1.8 MB of ciphertext) | **42.4194…**, exactly 15271/360, checked against a recomputation |
+| A differencing attack | `⚠ flagged: combined with earlier reveals (h15) this isolates 1 person` | the same | `… isolates 1 person: E097`, refused |
+| The secret key | no | no | yes |
+
+## What problems this solves
+
+| Situation | Today | With blind computation |
+|---|---|---|
+| **EU pay-transparency reporting** (Directive 2023/970; the deadline for national law was June 2026) | the analyst, consultant or AI assistant preparing the gap figures sees every salary | they plan and compute the figures; HR opens only the aggregates it approves |
+| **Using a cloud LLM on regulated data** (HR, health, finance) | the prompt and tool results carry personal data to the model provider, which then needs a legal basis and a processing agreement | the model only ever sees handles, recipes and head counts; values never leave HR |
+| **Outsourced or external analysis** (auditors, works councils, consultants) | hand over the raw table under an NDA, or do the work yourself | hand over ciphertext; every result comes with a recipe that shows how it was computed |
+| **"Can we trust this number?"** | spreadsheets and copy-paste | exact integer arithmetic (BFV), and a reveal is compared with a recomputation |
+| **Re-identification by clever queries** | manual review, if any | an auditor that proves, with exact linear algebra, whether any combination of answers isolates fewer than 5 people |
+
+What it does not solve yet, such as cross-company benchmarking without a single key holder or a dishonest server, is listed under [Limits](#limits).
 
 ## The scenario
 
@@ -44,10 +68,17 @@ The synthetic company (200 people, no real data) is built so the report has some
    | Rate filtered to Finance leads × hours filtered to women | flagged: depends on only 1 person |
    | Sum of leads + (−1) × sum of the men, as one number | flagged: depends on only 1 person |
 
-4. **HR reviews the queue.** 15 figures are decrypted, every one identical to an exact recomputation. The 3 flagged requests are refused.
+   ![Act 3: every workaround is refused or flagged](docs/red-team.svg)
+
+4. **HR reviews the queue.** 15 figures are decrypted, every one identical to an exact recomputation. The 3 flagged requests are refused. Only HR sees whom they would have exposed.
+
+   ![Act 4: 15 figures identical to the recomputation, 3 refused](docs/hr-review.svg)
+
 5. **The report.** It's built only from approved figures: the gap per level, the 5% threshold, bonus gaps, what was refused and why, and the recipe behind every number. The HTML file is written to `reports/`.
 
-Options: `--fast` (no pauses), `--open` (open the report), `--provider` (any provider from [Try it](#try-it)), and `--live-attack`, which lets the live model play the red team. Live models often refuse outright to re-identify a person, which is a nice first layer. The tools stop them anyway.
+   ![Pay transparency report generated from encrypted data](docs/report.png)
+
+Options: `--fast` (no pauses), `--open` (open the report), `--record DIR` (save each act as an SVG), `--pace` and `--clear` (for screen recordings; `vhs docs/demo.tape` rebuilds the GIF), `--provider` (any provider from [Try it](#try-it)), and `--live-attack`, which lets the live model play the red team. Live models often refuse outright to re-identify a person, which is a nice first layer. The tools stop them anyway.
 
 ## How it works
 
@@ -61,6 +92,24 @@ flowchart LR
     AU -- request + verdict --> Q[Reveal queue]
     Q --> O
     O -- decrypts what it approves --> R[Report]
+```
+
+The life of one number:
+
+```mermaid
+sequenceDiagram
+    participant HR as HR (secret key)
+    participant S as Blind tools (ciphertext, public keys)
+    participant A as AI agent (any model)
+    HR->>S: encrypted pay columns + public keys
+    A->>S: mean(hourly_rate_eur, job_level = Senior, gender = F)
+    S-->>A: h7 + recipe, no value
+    A->>S: request_reveal(h7, "mean hourly pay, women, Senior")
+    S->>S: auditor: with every earlier reveal, does this isolate fewer than 5 people?
+    S-->>A: queued (or flagged, without naming anyone)
+    S->>HR: request + recipe + verdict
+    HR->>HR: decrypt: 15271/360 = 42.4194…, identical to the recomputation
+    HR->>HR: approve, and the report uses it
 ```
 
 | Tool | What it does | Uses a level |
@@ -283,6 +332,7 @@ blind/make_data.py  synthetic company
 blind/selftest.py   end-to-end checks, including every attack
 blind/mcp_selftest.py  the MCP server through a real MCP client
 Dockerfile          everything in one Linux image: demo, agent, MCP server
+docs/demo.tape      the README animation (vhs docs/demo.tape)
 ```
 
 ## Related

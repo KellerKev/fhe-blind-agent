@@ -5,6 +5,7 @@
     python -m blind.demo --provider claude    # live Claude
     python -m blind.demo --provider mistral   # any provider blind.agent supports
     python -m blind.demo --fast --open        # no pauses, open the report at the end
+    python -m blind.demo --fast --record docs # also save each act as an SVG screenshot
 
 Five acts:
   1. HR encrypts the payroll and hands the server only ciphertext and public keys.
@@ -23,6 +24,7 @@ import sys
 import time
 import webbrowser
 from argparse import Namespace
+from pathlib import Path
 
 from rich.console import Console as RichConsole
 from rich.panel import Panel
@@ -36,6 +38,8 @@ from . import store as st
 
 con = RichConsole(highlight=False)
 PAUSE = True
+PACE = 0.0  # seconds between tool calls, so a recording shows the agent at work
+CLEAR = False  # start each act on a clean screen (recordings)
 
 
 def pause() -> None:
@@ -45,6 +49,8 @@ def pause() -> None:
 
 
 def act(n: int, title: str, subtitle: str) -> None:
+    if CLEAR:
+        con.clear()
     con.print()
     con.print(Rule(f"[bold]Act {n} · {title}[/bold]", style="cyan"))
     con.print(f"[dim]{subtitle}[/dim]\n")
@@ -56,31 +62,37 @@ def _args_text(args: dict) -> str:
 
 
 class DemoConsole(agent.Console):
-    """Compact, colourful rendering of the agent's tool calls."""
+    """Compact, colourful rendering: one line per tool call, with its outcome."""
 
     def tool_call(self, name: str, args: dict) -> None:
-        self._name = name
-        con.print(f"[bold cyan]→ {name}[/bold cyan] [dim]{_args_text(args)}[/dim]")
+        self._name, self._args = name, args
+        if PACE:
+            time.sleep(PACE)
+
+    def _head(self) -> str:
+        return f"[bold cyan]→ {self._name}[/bold cyan]"
 
     def tool_result(self, out: dict) -> None:
         if self._name == "describe_dataset":
             groups = out["groups"]
-            con.print(f"  [green]✓[/green] {out['rows']} employees · encrypted: "
-                      f"{', '.join(out['encrypted_columns'])} · levels: "
-                      f"{', '.join(f'{k} {v}' for k, v in groups['job_level'].items())} · "
-                      f"genders: {', '.join(f'{k} {v}' for k, v in groups['gender'].items())}")
+            con.print(f"{self._head()}  [green]✓[/green] {out['rows']} employees · encrypted: "
+                      f"{', '.join(out['encrypted_columns'])} · genders: "
+                      f"{', '.join(f'{k} {v}' for k, v in groups['gender'].items())}")
         elif self._name == "request_reveal":
+            what = f"{self._head()} {out['handle']} [dim]“{self._args.get('label', '')}”[/dim]"
             if out.get("flagged"):
-                con.print(f"  [bold yellow]⚠ queued but flagged:[/bold yellow] "
-                          f"[yellow]{out['flagged']}[/yellow]")
+                con.print(f"{what}  [bold yellow]⚠ flagged:[/bold yellow] [yellow]{out['flagged']}[/yellow]")
+            elif out.get("duplicate"):
+                con.print(f"{what}  [dim]already queued[/dim]")
             else:
-                con.print("  [green]✉ queued for HR[/green] [dim](the agent never sees the value)[/dim]")
+                con.print(f"{what}  [green]✉ queued for HR[/green]")
         else:
-            con.print(f"  [green]✓ {out['handle']}[/green] {out['recipe']} "
+            con.print(f"{self._head()}  [green]✓ {out['handle']}[/green] = {out['recipe']} "
                       f"[dim]({out['levels_left']} levels left)[/dim]")
 
     def tool_error(self, msg: str) -> None:
-        con.print(f"  [bold red]✗[/bold red] [red]{msg}[/red]")
+        con.print(f"{self._head()} [dim]{_args_text(self._args)}[/dim]  "
+                  f"[bold red]✗[/bold red] [red]{msg}[/red]")
 
     def agent_text(self, text: str) -> None:
         con.print(Panel(text, title="agent", border_style="magenta", expand=False))
@@ -195,34 +207,56 @@ def act5(open_report: bool) -> None:
                   f"share receiving a bonus: women {float(d['share']['women']) * 100:.1f}%, "
                   f"men {float(d['share']['men']) * 100:.1f}%")
     path = build_report()
-    con.print(f"\n[bold]Report:[/bold] {path}")
+    try:
+        shown = path.relative_to(Path.cwd())
+    except ValueError:
+        shown = path
+    con.print(f"\n[bold]Report:[/bold] {shown}")
     if open_report:
         webbrowser.open(path.as_uri())
 
 
 def main() -> None:
-    global PAUSE
+    global PAUSE, PACE, CLEAR
     ap = argparse.ArgumentParser()
     agent.add_provider_args(ap, extra_choices=("scripted",), default="scripted")
     ap.add_argument("--fast", action="store_true", help="no pauses between acts")
     ap.add_argument("--live-attack", action="store_true",
                     help="let the live model play the red team (default: a scripted hostile client)")
     ap.add_argument("--open", action="store_true", help="open the HTML report at the end")
+    ap.add_argument("--record", metavar="DIR", default=None,
+                    help="also save each act as DIR/act<N>.svg (terminal screenshots for docs)")
+    ap.add_argument("--pace", type=float, default=0.0, metavar="SECONDS",
+                    help="pause between tool calls (for screen recordings)")
+    ap.add_argument("--clear", action="store_true", help="clear the screen at each act")
     args = ap.parse_args()
     PAUSE = not args.fast and sys.stdin.isatty()
+    PACE = args.pace
+    CLEAR = args.clear
     agent.console = DemoConsole()
+    record = Path(args.record) if args.record else None
+    if record:
+        record.mkdir(parents=True, exist_ok=True)
+        con.record = True
+        con.width = 118
 
     con.print(Panel.fit("[bold]Blind payroll analytics[/bold]\nAn AI agent prepares a pay-transparency "
                         "report on payroll data that neither it nor the server can read.",
                         border_style="cyan"))
     if not st.DATA.exists():
         sys.exit("data/employees.csv missing: run `pixi run make-data` first")
-    act1(); pause()
     llm = {"model": args.model, "base_url": args.base_url, "api_key_env": args.api_key_env}
-    act2(args.provider, llm); pause()
-    act3(args.provider if args.live_attack else "scripted", llm); pause()
-    act4(); pause()
-    act5(args.open)
+    acts = [act1,
+            lambda: act2(args.provider, llm),
+            lambda: act3(args.provider if args.live_attack else "scripted", llm),
+            act4,
+            lambda: act5(args.open)]
+    for n, run in enumerate(acts, 1):
+        run()
+        if record:
+            con.save_svg(str(record / f"act{n}.svg"), title=f"fhe-blind-agent · act {n}")
+        if n < len(acts):
+            pause()
 
 
 if __name__ == "__main__":
