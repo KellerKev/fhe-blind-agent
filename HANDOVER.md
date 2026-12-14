@@ -26,7 +26,7 @@ Status on 2026-12-14: **runs end to end** on macOS (Apple M4, osx-arm64) and in 
 | MCP in Codex 0.177 (ChatGPT sign-in, `gpt-6.3-astra`, `codex exec` with `-c` overrides) | 14 figures in 24 s, all exact. Needs `default_tools_approval_mode = "approve"` on the server, otherwise `exec` rejects every MCP call; `gpt-5-codex` is no longer offered to ChatGPT accounts |
 | `openai`, `mistral`, `nebius`, `openrouter` presets | **not run yet** (no keys here); error paths checked |
 | `agent` with Claude Opus 5.5 | **not run yet** (no API credentials on this machine) |
-| Linux build | Docker image (linux-aarch64): `selftest`, `mcp-selftest`, the scripted demo and the demo with Ollama on the host all pass; linux-64 is locked but not built yet |
+| Linux build | Docker images for linux-aarch64 and linux-64 (amd64 emulated on the M4: 8 min build, 50 s selftest): `selftest`, `mcp-selftest`, the scripted demo and the demo with Ollama on the host all pass |
 
 Two bugs found by the live model and fixed:
 - **Crash on an `add` of two vectors.** The auditor crashed there. It failed closed (nothing was queued), and the agent loop now turns internal errors into tool errors.

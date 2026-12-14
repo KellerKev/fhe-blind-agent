@@ -145,7 +145,7 @@ Inside the container, `OLLAMA_HOST` points at the host (`host.docker.internal`; 
 
 **macOS:** Pyfhel has no prebuilt wheels and is compiled locally. On recent macOS versions the wheel gets tagged with the running OS version, which pixi then refuses to install. Setting `MACOSX_DEPLOYMENT_TARGET=13.0` for the install fixes this.
 
-**Linux:** the build needs `git` on the path, because SEAL fetches its third-party libraries while building. The Docker image is checked on linux-aarch64.
+**Linux:** the build needs `git` on the path, because SEAL fetches its third-party libraries while building. The Docker image is checked on linux-aarch64 and linux-64 (`docker build --platform linux/amd64`, emulated on Apple silicon: about 8 minutes to build).
 
 ### No AI (scripted)
 
