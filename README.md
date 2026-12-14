@@ -280,6 +280,7 @@ blind/demo.py       the narrated five-act demo
 blind/make_data.py  synthetic company
 blind/selftest.py   end-to-end checks, including every attack
 blind/mcp_selftest.py  the MCP server through a real MCP client
+Dockerfile          everything in one Linux image: demo, agent, MCP server
 ```
 
 ## Related
