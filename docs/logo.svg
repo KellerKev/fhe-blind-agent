@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="300" viewBox="0 0 1200 300" role="img" aria-label="fhe-blind-agent: AI that analyses data it can never read">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0f172a"/>
+      <stop offset="1" stop-color="#1e1b4b"/>
+    </linearGradient>
+    <linearGradient id="lock" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#60a5fa"/>
+      <stop offset="1" stop-color="#2563eb"/>
+    </linearGradient>
+  </defs>
+  <rect width="1200" height="300" rx="28" fill="url(#bg)"/>
+  <!-- faint grid of ciphertext bytes -->
+  <g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15" fill="#334155">
+    <text x="760" y="60">be 1b 16 30 d8 09 d4 51 7f a2 0c 93 e1</text>
+    <text x="800" y="250">58 6c 14 ba 17 cb 6b 1e 4d 90 33 af</text>
+    <text x="690" y="275">ea a7 55 1b 46 1b 47 1b c2 08 5e 71 0d</text>
+  </g>
+  <!-- padlock with a bar chart inside -->
+  <g transform="translate(70,48)">
+    <path d="M45 92 V62 a55 55 0 0 1 110 0 V92" fill="none" stroke="#93c5fd" stroke-width="18" stroke-linecap="round"/>
+    <rect x="10" y="88" width="180" height="150" rx="26" fill="url(#lock)"/>
+    <rect x="44" y="172" width="22" height="40" rx="5" fill="#e0f2fe"/>
+    <rect x="80" y="146" width="22" height="66" rx="5" fill="#e0f2fe"/>
+    <rect x="116" y="124" width="22" height="88" rx="5" fill="#e0f2fe"/>
+    <!-- AI spark -->
+    <path d="M168 102 l7 17 17 7 -17 7 -7 17 -7 -17 -17 -7 17 -7z" fill="#fde68a"/>
+  </g>
+  <text x="300" y="138" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="64" font-weight="700" fill="#f8fafc">fhe-blind-agent</text>
+  <text x="302" y="190" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="28" fill="#cbd5e1">An AI analyses your payroll without ever seeing a salary.</text>
+  <text x="302" y="232" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="20" fill="#93c5fd">Encrypted data · exact results · nobody singled out</text>
+</svg>

@@ -1,10 +1,84 @@
-# fhe-blind-agent
+<p align="center"><img src="docs/logo.svg" alt="fhe-blind-agent: an AI analyses your payroll without ever seeing a salary" width="100%"></p>
 
-![License: MIT](https://img.shields.io/badge/license-MIT-blue) ![Python 3.12](https://img.shields.io/badge/python-3.12-blue) ![Encryption: BFV, exact](https://img.shields.io/badge/encryption-BFV%2C%20exact-2ea44f) ![Works with: any LLM or MCP client](https://img.shields.io/badge/works%20with-any%20LLM%20%C2%B7%20MCP-8250df)
+<p align="center">
+<img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue"> <img alt="Python 3.12" src="https://img.shields.io/badge/python-3.12-blue"> <img alt="Encryption: BFV, exact" src="https://img.shields.io/badge/encryption-BFV%2C%20exact-2ea44f"> <img alt="Works with any LLM or MCP client" src="https://img.shields.io/badge/works%20with-any%20LLM%20%C2%B7%20MCP-8250df">
+</p>
 
-**An AI agent prepares a pay-transparency report on payroll data that neither it nor the server can read.**
+## In plain words
 
-HR encrypts the payroll. An AI agent plans the analysis and computes on the ciphertext through a small set of tools. Every tool hands back a sealed result, never a number. HR decides which results to open, and every opened number is exact. Attempts to single out an individual are refused, including the clever ones.
+Imagine every salary in your company sealed in its own locked box. Only HR has the key.
+
+- 🔒 **An assistant can still work with the boxes.** It can say "add these up" or "average those", and it gets back a new locked box. It never opens one.
+- 📨 **When it needs a result, it asks HR to open that box.** HR sees exactly how the result was calculated and decides.
+- 🚫 **HR never opens a box that would reveal one person's pay.** A built-in check refuses those requests, including clever combinations that would give someone away indirectly.
+- ✅ **What comes out is exact.** Not an estimate, not rounded: the same number you would get from the original spreadsheet.
+
+The assistant here is an AI. The locked boxes are real: a kind of encryption called *homomorphic encryption* lets a computer calculate with numbers it cannot read.
+
+## The problem
+
+New EU rules require companies to report their gender pay gap (Directive 2023/970). Someone has to prepare those numbers, and today that means someone sees everybody's salary: an analyst, a consultant, or more and more often an AI tool in the cloud. Each of them sees far more than the report needs.
+
+```mermaid
+flowchart LR
+    P["📄 Payroll<br/>200 salaries"] --> A["👤 Analyst, consultant<br/>or 🤖 AI tool"]
+    A --> R["📊 Pay-gap report"]
+    A -.-> E["👀 Every salary<br/>has been seen"]
+    classDef bad fill:#fee2e2,stroke:#dc2626,color:#111
+    class E bad
+```
+
+## The solution
+
+The AI still does the work. It just never sees a salary.
+
+```mermaid
+flowchart LR
+    P["📄 Payroll"] --> L["🔒 HR locks<br/>every salary"]
+    L --> AI["🤖 AI assistant<br/>calculates with<br/>locked numbers"]
+    AI --> Q["📨 Please open<br/>these results"]
+    Q --> HR{"🔑 HR<br/>decides"}
+    HR -- "approved" --> R["📊 Report<br/>exact numbers"]
+    HR -- "would expose<br/>a person" --> X["🚫 Refused"]
+    classDef lock fill:#dbeafe,stroke:#2563eb,color:#111
+    classDef good fill:#dcfce7,stroke:#16a34a,color:#111
+    classDef bad fill:#fee2e2,stroke:#dc2626,color:#111
+    class L,AI,Q lock
+    class R good
+    class X bad
+```
+
+| | Sees salaries? | Holds the key? |
+|---|---|---|
+| 🤖 The AI assistant | no, only locked boxes and labels such as "average pay, women, Senior" | no |
+| 🖥️ The server it runs on | no, only scrambled data | no |
+| 🔑 HR | yes | yes, and it decides what gets opened |
+
+## What happens in the demo
+
+A made-up company with 200 employees (no real people):
+
+1. 🔒 **HR locks the payroll.** Hours, hourly pay and bonuses are encrypted. The server receives only scrambled data.
+2. 🤖 **The AI prepares the report.** It works out which figures the law asks for (average pay of women and men, overall and per job level, bonuses) and calculates all 14 on the locked data.
+3. 🕵️ **A nosy colleague tries to find out what one person earns:** the only woman on Finance's leadership team. Four different tricks, from a direct question to subtracting one group from another. Every one is caught.
+4. 🔑 **HR opens the results.** 15 figures, each identical to a calculation on the original spreadsheet. The 3 tricks are refused, and only HR learns whom they targeted.
+5. 📊 **The report.** At senior level, women earn 9.1% less per hour than men. That's above the 5% at which the law requires a closer look.
+
+## Where this helps
+
+| Who | Today | With this |
+|---|---|---|
+| **HR preparing the EU pay-gap report** | an analyst, consultant or AI tool sees every salary | they do the calculations; HR opens only the results it approves |
+| **Companies that want cloud AI on personal data** (HR, health, finance) | the AI provider receives the personal data | the AI sees only locked numbers and labels |
+| **Auditors, works councils, consultants** | get the full table, or nothing | get locked data, and every result shows exactly how it was calculated |
+| **Anyone who has to trust a number** | spreadsheets and copy-paste | results are exact, and HR checks each one against the original |
+| **Employees** | clever questions can give one person's pay away | combinations that would reveal a person are refused automatically |
+
+It works with the AI you already use: ChatGPT (via Codex), Claude, Mistral, a model on your own computer through Ollama, and more. See [Try it](#try-it). What it can't do yet is listed under [Limits](#limits).
+
+---
+
+## See it run
 
 ![The five-act demo: encrypt, compute blind, red team, HR review, report](docs/demo.gif)
 
@@ -12,9 +86,7 @@ HR encrypts the payroll. An AI agent plans the analysis and computes on the ciph
 pixi run try        # or: docker build -t fhe-blind . && docker run --rm -it fhe-blind
 ```
 
-Works with Claude, ChatGPT/Codex, Mistral, Ollama (local or cloud), Nebius, OpenRouter, LM Studio and anything else that speaks the Anthropic or OpenAI API, or MCP. See [Try it](#try-it).
-
-### Who sees what
+### Who sees what, technically
 
 | | The AI agent | The server | HR |
 |---|---|---|---|
@@ -22,17 +94,7 @@ Works with Claude, ChatGPT/Codex, Mistral, Ollama (local or cloud), Nebius, Open
 | A differencing attack | `⚠ flagged: combined with earlier reveals (h15) this isolates 1 person` | the same | `… isolates 1 person: E097`, refused |
 | The secret key | no | no | yes |
 
-## What problems this solves
-
-| Situation | Today | With blind computation |
-|---|---|---|
-| **EU pay-transparency reporting** (Directive 2023/970; the deadline for national law was June 2026) | the analyst, consultant or AI assistant preparing the gap figures sees every salary | they plan and compute the figures; HR opens only the aggregates it approves |
-| **Using a cloud LLM on regulated data** (HR, health, finance) | the prompt and tool results carry personal data to the model provider, which then needs a legal basis and a processing agreement | the model only ever sees handles, recipes and head counts; values never leave HR |
-| **Outsourced or external analysis** (auditors, works councils, consultants) | hand over the raw table under an NDA, or do the work yourself | hand over ciphertext; every result comes with a recipe that shows how it was computed |
-| **"Can we trust this number?"** | spreadsheets and copy-paste | exact integer arithmetic (BFV), and a reveal is compared with a recomputation |
-| **Re-identification by clever queries** | manual review, if any | an auditor that proves, with exact linear algebra, whether any combination of answers isolates fewer than 5 people |
-
-What it does not solve yet, such as cross-company benchmarking without a single key holder or a dishonest server, is listed under [Limits](#limits).
+In technical terms: HR encrypts the payroll with BFV homomorphic encryption. An AI agent plans the analysis and computes on the ciphertext through a small set of tools. Every tool hands back a sealed result (a handle and a recipe), never a number. HR decides which results to open. An auditor proves, with exact linear algebra, whether any combination of opened results isolates fewer than 5 people.
 
 ## The scenario
 
