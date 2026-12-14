@@ -184,7 +184,7 @@ pixi run demo -- --provider openai --model <model id> --fast
 
 Claude and Ollama go through the Anthropic Messages API (Ollama has a compatible endpoint), and everything else through OpenAI Chat Completions. Ollama cloud models (names ending in `-cloud`) also work through a signed-in local Ollama, with no change here. Only the chosen provider's key is read, and it is only sent to that provider's endpoint. `BLIND_PROVIDER`, `BLIND_MODEL` and `BLIND_BASE_URL` set defaults.
 
-Measured on an Apple M4 with `qwen4:35b-a3b`: all 14 pay-transparency figures planned correctly in 36 s through Chat Completions and in about a minute through the Messages endpoint.
+Measured: with `qwen4:35b-a3b` on an Apple M4, all 14 pay-transparency figures were planned correctly in 36 s through Chat Completions and in about a minute through the Messages endpoint. With Ollama Cloud, `mistral-large-4` took 34 s through Chat Completions (`--provider compat --base-url https://ollama.com/v1 --api-key-env OLLAMA_API_KEY`) and `glm-5.4` took 38 s through the Messages endpoint (`--provider ollama`, `OLLAMA_HOST=https://ollama.com`). Every figure was exact after reveal.
 
 ### Chat subscriptions (MCP)
 

@@ -24,7 +24,8 @@ Status on 2026-12-14: **runs end to end** on macOS (Apple M4, osx-arm64) and in 
 | MCP in Claude Code 2.1 (`claude -p --mcp-config … --strict-mcp-config`) | 14 figures queued in 40 s, all exact after reveal; it relayed the server's `pixi run reveal` instruction |
 | MCP in Mistral Vibe 3.2 (project `.vibe/config.toml`, `--enabled-tools fhe_blind_*`) | 14 figures in 35 s with a local DeepSeek V4 Flash, all exact; it re-requested every handle, which led to deduplication in `request_reveal` |
 | MCP in Codex 0.177 (ChatGPT sign-in, `gpt-6.3-astra`, `codex exec` with `-c` overrides) | 14 figures in 24 s, all exact. Needs `default_tools_approval_mode = "approve"` on the server, otherwise `exec` rejects every MCP call; `gpt-5-codex` is no longer offered to ChatGPT accounts |
-| `openai`, `mistral`, `nebius`, `openrouter` presets | **not run yet** (no keys here); error paths checked |
+| Ollama Cloud, both paths | Chat Completions (`compat`, https://ollama.com/v1, `mistral-large-4`): 14 figures in 34 s; Messages (`ollama`, `glm-5.4`): 14 in 38 s; all exact. Found and fixed: the Anthropic SDK refuses both `api_key` and `auth_token`, so a single explicit `api_key` is passed (sent as Bearer; also keeps `ANTHROPIC_API_KEY` from being read) |
+| `openai`, `mistral`, `nebius`, `openrouter` presets | not run (no keys); they share the Chat Completions code path tested against Ollama Cloud. Error paths checked |
 | `agent` with Claude Opus 5.5 | **not run yet** (no API credentials on this machine) |
 | Linux build | Docker images for linux-aarch64 and linux-64 (amd64 emulated on the M4: 8 min build, 50 s selftest): `selftest`, `mcp-selftest`, the scripted demo and the demo with Ollama on the host all pass |
 

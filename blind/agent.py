@@ -169,9 +169,10 @@ def _ollama_send(model: str | None, base_url: str | None):
     host = base_url or os.environ.get("OLLAMA_HOST", "http://localhost:11434")
     if not host.startswith("http"):
         host = f"http://{host}"
-    # Never fall back to ANTHROPIC_API_KEY here: that key must not go to another host.
-    key = os.environ.get("OLLAMA_API_KEY")
-    client = anthropic.Anthropic(base_url=host, api_key="ollama", auth_token=key)
+    # One explicit credential (the SDK takes only one, and sends it as a Bearer
+    # token). Passing it also stops the SDK from reading ANTHROPIC_API_KEY, a key
+    # that must never go to another host. Local Ollama ignores the placeholder.
+    client = anthropic.Anthropic(base_url=host, api_key=os.environ.get("OLLAMA_API_KEY") or "ollama")
     model = model or os.environ.get("OLLAMA_MODEL", OLLAMA_MODEL)
     console.info(f"model: {model} (Ollama at {host})")
 
@@ -202,7 +203,7 @@ def run_llm(question: str, tools: BlindTools, provider: str = "claude",
             resp = send(messages)
         except anthropic.AuthenticationError:
             if provider == "ollama":
-                sys.exit("Ollama rejected the request: set OLLAMA_API_KEY for ollama.com.")
+                sys.exit("Ollama rejected the credentials: check OLLAMA_API_KEY (needed for ollama.com).")
             sys.exit("No valid credentials: run `ant auth login` or set ANTHROPIC_API_KEY.")
         except anthropic.RateLimitError:
             sys.exit("Rate limited after retries; try again shortly.")
