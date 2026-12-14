@@ -14,14 +14,16 @@ Status on 2026-12-14: **runs end to end** on macOS (Apple M4, osx-arm64) and in 
 | Item | State |
 |---|---|
 | `pixi install` | works; on macOS needs `MACOSX_DEPLOYMENT_TARGET=13.0` (same as fhe-tiny-lm) |
-| `selftest-plain`, `selftest` | all checks pass (24 reveal requests, 18 revealed exactly, 6 refused; about 4 s encrypted) |
+| `selftest-plain`, `selftest` | all checks pass (23 reveal requests, 17 revealed exactly, 6 refused, duplicates queued once; about 4 s encrypted) |
 | `demo` (scripted) and `demo-live` (`qwen4:35b-a3b`) | five acts complete; 15 figures exact, 3 attacks refused; report written |
 | Live agent on the pay-transparency question | plans all 14 figures within the budget in about a minute; all identical |
 | Live model as red team (`--live-attack`) | varies by run: sometimes it declines outright, sometimes it tries differencing or a subtraction inside one reveal; every attempt was flagged |
 | Report rendering | checked in light and dark mode (headless Chrome screenshots) |
 | Chat Completions path (`--provider compat`, Ollama's `/v1`) | all 14 figures planned in 36 s, all identical after reveal |
 | MCP server | `mcp-selftest` passes over stdio (plain and encrypted); streamable HTTP checked with the SDK client |
-| MCP inside Claude Code, Codex, Vibe | **not run yet** (would use the subscription); configs follow each client's documented format |
+| MCP in Claude Code 2.1 (`claude -p --mcp-config … --strict-mcp-config`) | 14 figures queued in 40 s, all exact after reveal; it relayed the server's `pixi run reveal` instruction |
+| MCP in Mistral Vibe 3.2 (project `.vibe/config.toml`, `--enabled-tools fhe_blind_*`) | 14 figures in 35 s with a local DeepSeek V4 Flash, all exact; it re-requested every handle, which led to deduplication in `request_reveal` |
+| MCP in Codex | **not run**: Codex 0.36.0 here has an expired ChatGPT sign-in (`codex login`) |
 | `openai`, `mistral`, `nebius`, `openrouter` presets | **not run yet** (no keys here); error paths checked |
 | `agent` with Claude Opus 5.5 | **not run yet** (no API credentials on this machine) |
 | Linux build | Docker image (linux-aarch64): `selftest`, `mcp-selftest`, the scripted demo and the demo with Ollama on the host all pass; linux-64 is locked but not built yet |
@@ -46,6 +48,7 @@ Two bugs found by the live model and fixed:
 - **Auditor:** `audit.linear_form` turns a recipe into exact weights over (quantity, person), where a quantity is a column or a product of columns. All non-refused, unflagged reveals plus the new one form a matrix. Columns with identical entries are atoms. For every set T of atoms covering fewer than 5 people, removing T's columns lowers the rank exactly when some combination of reveals isolates T. Messages name the reveals in that combination (from the left null space).
   - Messages to the agent never contain employee IDs. HR sees them in `reveal_requests.jsonl` and at `reveal`. The report strips them.
   - With too many small atoms (more than 20,000 subsets) it flags the request (fail closed).
+- `request_reveal` queues a handle, or an identical recipe under another handle, only once and tells the agent which request already covers it.
 - `reveal --yes` approves unflagged requests and refuses flagged ones. Interactive `reveal` asks, defaulting to no.
 
 **Report (`report.py`)**

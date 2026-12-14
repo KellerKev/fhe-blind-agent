@@ -218,6 +218,8 @@ pixi run reveal            # approve or refuse each request
 pixi run report            # reports/pay_transparency_report.html
 ```
 
+Tested with Claude Code (14 figures queued in 40 s) and Mistral Vibe with a local model (35 s); every figure was exact after reveal.
+
 `pixi run mcp-http` serves the same tools over streamable HTTP at `http://127.0.0.1:8765/mcp`, bound to localhost only. `pixi run mcp-selftest` checks the server through a real MCP client.
 
 ### Step by step
@@ -249,7 +251,7 @@ Apple M4, BFV with n = 16384, 50-bit plaintext modulus, 200 people:
 | One encrypted column | 1.8 MB |
 | Public key / relinearisation key | 2.1 MB / 16.5 MB |
 | Rotation keys (only the 8 steps a sum needs) | 132 MB |
-| Full selftest, 24 encrypted reveal requests | about 4 s |
+| Full selftest, 23 encrypted reveal requests | about 4 s |
 | Error of revealed values | none (exact) |
 | Noise budget left after four multiplications | about 80 bits |
 

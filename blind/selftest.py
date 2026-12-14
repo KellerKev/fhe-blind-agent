@@ -68,7 +68,12 @@ def main() -> None:
     check(not any(r["risk"] for r in reqs), "no pay-gap figure flagged")
 
     print("\nprivacy checks")
-    check(refused(lambda: tools.request_reveal("h3", "x")) is None, "scalar reveal accepted")
+    dup = tools.request_reveal("h3", "x")
+    check(dup.get("duplicate") and len(requests()) == 14, "same handle requested twice: queued once")
+    again = tools.mean("hourly_rate_eur", "ANY", "ANY", "F")["handle"]
+    dup = tools.request_reveal(again, "the same mean again")
+    check(dup.get("duplicate") and dup["handle"] != again and len(requests()) == 14,
+          f"same computation under a new handle ({again}): points to {dup['handle']}")
     vec = tools.filter_group("hourly_rate_eur", "Sales", "ANY", "ANY")["handle"]
     check(refused(lambda: tools.request_reveal(vec, "per-employee pay")) is not None,
           "vector reveal refused")

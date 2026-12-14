@@ -383,6 +383,13 @@ class BlindTools:
                 continue
             meta = json.loads((st.STORE / "handles" / f"{r['handle']}.json").read_text())
             earlier.append({"handle": r["handle"], "label": r["label"], "tree": meta["tree"]})
+        # The same handle, or the same computation under another handle, is queued once.
+        same = json.dumps(m["tree"], sort_keys=True)
+        for e in earlier:
+            if e["handle"] == handle or json.dumps(e["tree"], sort_keys=True) == same:
+                return {"queued": True, "handle": e["handle"], "duplicate": True,
+                        "message": f"Already queued as {e['handle']} ('{e['label']}'), the same "
+                                   "computation; not queued again."}
         flag = audit.check(handle, m["tree"], earlier, self.plain, MIN_GROUP)
         req = {"t": time.strftime("%Y-%m-%d %H:%M:%S"), "handle": handle,
                "label": label, "recipe": m["recipe"], "status": "pending",
