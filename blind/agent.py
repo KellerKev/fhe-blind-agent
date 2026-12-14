@@ -9,9 +9,15 @@ The agent plans and calls the blind tools. Every tool result is a handle and
 a recipe, never a number. It ends by queueing reveal requests; the data owner
 then runs `python -m blind.owner reveal`.
 
-Uses the Claude API (Anthropic Python SDK) with a manual tool loop, because
-the tools must run next to the ciphertexts on this machine. Credentials:
-`ant auth login`, or set ANTHROPIC_API_KEY.
+Providers (a manual tool loop, because the tools must run next to the
+ciphertexts on this machine):
+    --provider claude       Claude API (`ant auth login` or ANTHROPIC_API_KEY)
+    --provider ollama       Ollama: local, OLLAMA_HOST=another machine, or
+                            OLLAMA_HOST=https://ollama.com + OLLAMA_API_KEY
+    --provider openai | nebius | mistral | openrouter   Chat Completions + API key
+    --provider compat --base-url URL   LM Studio, vLLM, llama.cpp, LiteLLM, ...
+A chat subscription without API access can use the MCP server instead
+(`python -m blind.mcp_server`).
 """
 
 from __future__ import annotations
@@ -92,29 +98,44 @@ Your final answer: say which handle answers which part of the question and give
 its recipe. Do not guess or estimate any value."""
 
 
-def _requester(provider: str, model: str | None):
-    """Return a function that sends one Messages request to the chosen provider.
+# --------------------------------------------------------------------------- #
+#  Providers
+# --------------------------------------------------------------------------- #
+# Chat Completions endpoints: (base URL, API key env var, default model or None).
+# A provider without a default model needs --model (or BLIND_MODEL): their
+# catalogues change too often to hard-code one.
+OPENAI_COMPATIBLE = {
+    "openai":     ("https://api.openai.com/v1", "OPENAI_API_KEY", None),
+    "nebius":     ("https://api.tokenfactory.nebius.com/v1/", "NEBIUS_API_KEY", None),
+    "mistral":    ("https://api.mistral.ai/v1", "MISTRAL_API_KEY", "mistral-medium-latest"),
+    "openrouter": ("https://openrouter.ai/api/v1", "OPENROUTER_API_KEY", None),
+    # LM Studio, vLLM, llama.cpp, LiteLLM, Ollama's /v1, ...: pass --base-url, and
+    # --api-key-env if the server needs a key (none is sent otherwise).
+    "compat":     (None, None, None),
+}
+PROVIDERS = ["claude", "ollama", *OPENAI_COMPATIBLE]
 
-    claude: the Claude API (Claude Opus 5.5 by default), with server-side
-            refusal fallback.
-    ollama: a local Ollama server through its Anthropic-compatible
-            /v1/messages endpoint. Same SDK and tool loop; the Claude-only
-            options (fallbacks, effort) are left out.
-    """
+
+def add_provider_args(ap: argparse.ArgumentParser, extra_choices: tuple[str, ...] = (),
+                      default: str = "claude") -> None:
+    ap.add_argument("--provider", choices=[*extra_choices, *PROVIDERS],
+                    default=os.environ.get("BLIND_PROVIDER", default),
+                    help="claude, ollama (local, remote or ollama.com), or a Chat Completions "
+                         "endpoint: " + ", ".join(OPENAI_COMPATIBLE))
+    ap.add_argument("--model", default=os.environ.get("BLIND_MODEL"),
+                    help=f"model id (defaults: claude {MODEL}, ollama {OLLAMA_MODEL}, "
+                         "mistral mistral-medium-latest; others need it)")
+    ap.add_argument("--base-url", default=os.environ.get("BLIND_BASE_URL"),
+                    help="endpoint for --provider compat (e.g. http://localhost:1234/v1), "
+                         "or to override a preset")
+    ap.add_argument("--api-key-env", default=os.environ.get("BLIND_API_KEY_ENV"),
+                    help="name of the env var holding the API key (overrides the preset's)")
+
+
+def _claude_send(model: str | None):
+    """The Claude API, with server-side refusal fallback. Credentials:
+    `ant auth login` or ANTHROPIC_API_KEY."""
     import anthropic
-
-    if provider == "ollama":
-        host = os.environ.get("OLLAMA_HOST", "http://localhost:11434")
-        if not host.startswith("http"):
-            host = f"http://{host}"
-        client = anthropic.Anthropic(base_url=host, api_key="ollama")
-        model = model or os.environ.get("OLLAMA_MODEL", OLLAMA_MODEL)
-        console.info(f"model: {model} (local Ollama at {host})")
-
-        def send(messages):
-            return client.messages.create(model=model, max_tokens=16000, system=SYSTEM,
-                                          tools=TOOLS, messages=messages)
-        return send
 
     client = anthropic.Anthropic()
     model = model or MODEL
@@ -135,24 +156,65 @@ def _requester(provider: str, model: str | None):
     return send
 
 
-def run_llm(question: str, tools: BlindTools, provider: str = "claude",
-            model: str | None = None) -> None:
+def _ollama_send(model: str | None, base_url: str | None):
+    """Ollama through its Anthropic-compatible /v1/messages endpoint. Same SDK
+    and tool loop as Claude, without the Claude-only options.
+
+    OLLAMA_HOST picks the server: localhost (default), another machine, or
+    https://ollama.com with OLLAMA_API_KEY for Ollama Cloud. Cloud models
+    (names ending in -cloud) also work through a signed-in local daemon.
+    """
     import anthropic
 
-    send = _requester(provider, model)
+    host = base_url or os.environ.get("OLLAMA_HOST", "http://localhost:11434")
+    if not host.startswith("http"):
+        host = f"http://{host}"
+    # Never fall back to ANTHROPIC_API_KEY here: that key must not go to another host.
+    key = os.environ.get("OLLAMA_API_KEY")
+    client = anthropic.Anthropic(base_url=host, api_key="ollama", auth_token=key)
+    model = model or os.environ.get("OLLAMA_MODEL", OLLAMA_MODEL)
+    console.info(f"model: {model} (Ollama at {host})")
+
+    def send(messages):
+        return client.messages.create(model=model, max_tokens=16000, system=SYSTEM,
+                                      tools=TOOLS, messages=messages)
+    return send
+
+
+def _connection_hint(provider: str, where: str) -> str:
+    if provider == "ollama":
+        return f"Could not reach Ollama at {where} (is `ollama serve` running? OLLAMA_HOST?)."
+    return f"Could not reach {where}."
+
+
+def run_llm(question: str, tools: BlindTools, provider: str = "claude",
+            model: str | None = None, base_url: str | None = None,
+            api_key_env: str | None = None) -> None:
+    if provider in OPENAI_COMPATIBLE:
+        return run_chat_completions(question, tools, provider, model, base_url, api_key_env)
+
+    import anthropic
+
+    send = _ollama_send(model, base_url) if provider == "ollama" else _claude_send(model)
     messages = [{"role": "user", "content": question}]
     for _ in range(MAX_TURNS):
         try:
             resp = send(messages)
         except anthropic.AuthenticationError:
+            if provider == "ollama":
+                sys.exit("Ollama rejected the request: set OLLAMA_API_KEY for ollama.com.")
             sys.exit("No valid credentials: run `ant auth login` or set ANTHROPIC_API_KEY.")
         except anthropic.RateLimitError:
             sys.exit("Rate limited after retries; try again shortly.")
         except anthropic.APIStatusError as e:
             sys.exit(f"API error {e.status_code}: {e.message}")
+        except TypeError as e:  # the SDK found no credentials at all
+            if "authentication" not in str(e):
+                raise
+            sys.exit("No Claude credentials: run `ant auth login` or set ANTHROPIC_API_KEY.")
         except anthropic.APIConnectionError:
-            where = "the local Ollama server (is `ollama serve` running?)" if provider == "ollama" else "the API (network)"
-            sys.exit(f"Could not reach {where}.")
+            sys.exit(_connection_hint(provider, base_url or os.environ.get("OLLAMA_HOST", "localhost:11434"))
+                     if provider == "ollama" else "Could not reach the Claude API (network).")
 
         if resp.stop_reason == "refusal":
             console.info(f"[model declined] {getattr(resp, 'stop_details', None)}")
@@ -171,6 +233,81 @@ def run_llm(question: str, tools: BlindTools, provider: str = "claude",
                 continue
             results.append(_execute(tools, block.id, block.name, block.input))
         messages.append({"role": "user", "content": results})
+    console.info(f"[stopped after {MAX_TURNS} turns]")
+
+
+def openai_tools(strict: bool) -> list[dict]:
+    """TOOLS in the Chat Completions function format."""
+    out = []
+    for t in TOOLS:
+        fn = {"name": t["name"], "description": t["description"], "parameters": t["input_schema"]}
+        if strict:
+            fn["strict"] = True
+        out.append({"type": "function", "function": fn})
+    return out
+
+
+def run_chat_completions(question: str, tools: BlindTools, provider: str, model: str | None,
+                         base_url: str | None, api_key_env: str | None) -> None:
+    """The same tool loop over an OpenAI-compatible Chat Completions endpoint."""
+    import openai
+
+    preset_url, preset_env, preset_model = OPENAI_COMPATIBLE[provider]
+    base_url = base_url or preset_url
+    if not base_url:
+        sys.exit("--provider compat needs --base-url (e.g. http://localhost:1234/v1 for LM Studio, "
+                 "http://localhost:8000/v1 for vLLM, http://localhost:11434/v1 for Ollama).")
+    model = model or preset_model
+    if not model:
+        sys.exit(f"--provider {provider} needs --model (or BLIND_MODEL).")
+    key_env = api_key_env or preset_env
+    # Only the chosen provider's key is sent, and only to its own endpoint.
+    key = os.environ.get(key_env) if key_env else None
+    if key_env and not key:
+        sys.exit(f"Set {key_env} (the API key for {base_url}).")
+    client = openai.OpenAI(base_url=base_url, api_key=key or "none")
+    console.info(f"model: {model} ({provider} at {base_url})")
+
+    fn_tools = openai_tools(strict=(provider == "openai"))
+    messages = [{"role": "system", "content": SYSTEM}, {"role": "user", "content": question}]
+    for _ in range(MAX_TURNS):
+        try:
+            resp = client.chat.completions.create(model=model, messages=messages, tools=fn_tools)
+        except openai.AuthenticationError:
+            sys.exit(f"{base_url} rejected the API key in {key_env}." if key_env else
+                     f"{base_url} needs an API key: pass --api-key-env NAME.")
+        except openai.RateLimitError:
+            sys.exit("Rate limited after retries; try again shortly.")
+        except openai.APIStatusError as e:
+            sys.exit(f"API error {e.status_code}: {e.message}")
+        except openai.APIConnectionError:
+            sys.exit(_connection_hint(provider, base_url))
+
+        msg = resp.choices[0].message
+        if (msg.content or "").strip():
+            console.agent_text(msg.content.strip())
+        calls = msg.tool_calls or []
+        if not calls:
+            return
+        messages.append({"role": "assistant", "content": msg.content or "",
+                         "tool_calls": [{"id": c.id, "type": "function",
+                                         "function": {"name": c.function.name,
+                                                      "arguments": c.function.arguments}}
+                                        for c in calls]})
+        for c in calls:
+            try:
+                args = json.loads(c.function.arguments or "{}")
+                if not isinstance(args, dict):
+                    raise ValueError("arguments must be a JSON object")
+                res = _execute(tools, c.id, c.function.name, args)
+                content = res["content"]
+            except ValueError as e:
+                content = f"invalid arguments for {c.function.name}: {e}"
+                console.tool_error(content)
+            tool_msg = {"role": "tool", "tool_call_id": c.id, "content": content}
+            if provider == "mistral":
+                tool_msg["name"] = c.function.name
+            messages.append(tool_msg)
     console.info(f"[stopped after {MAX_TURNS} turns]")
 
 
@@ -272,11 +409,7 @@ def main() -> None:
     ap.add_argument("--scenario", choices=list(SCENARIOS), default="paygap",
                     help="paygap (default), attack, or labour")
     ap.add_argument("--scripted", action="store_true", help="fixed plan, no LLM call")
-    ap.add_argument("--provider", choices=["claude", "ollama"],
-                    default=os.environ.get("BLIND_PROVIDER", "claude"),
-                    help="claude (Claude API) or ollama (local models)")
-    ap.add_argument("--model", default=None,
-                    help=f"model name (default: {MODEL}, or {OLLAMA_MODEL} with ollama)")
+    add_provider_args(ap)
     args = ap.parse_args()
 
     tools = BlindTools()
@@ -287,7 +420,8 @@ def main() -> None:
     else:
         question = args.question or SCENARIOS[args.scenario]
         print(f"question: {question}")
-        run_llm(question, tools, provider=args.provider, model=args.model)
+        run_llm(question, tools, provider=args.provider, model=args.model,
+                base_url=args.base_url, api_key_env=args.api_key_env)
     print("\nNext: the data owner runs `pixi run reveal` to decide what gets decrypted.")
 
 

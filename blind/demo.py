@@ -3,6 +3,7 @@
     python -m blind.demo                      # scripted agent, pauses between acts
     python -m blind.demo --provider ollama    # live local model
     python -m blind.demo --provider claude    # live Claude
+    python -m blind.demo --provider mistral   # any provider blind.agent supports
     python -m blind.demo --fast --open        # no pauses, open the report at the end
 
 Five acts:
@@ -118,7 +119,7 @@ def act1() -> None:
               f"   [dim]scheme: {be.name}[/dim]")
 
 
-def act2(provider: str, model: str | None) -> None:
+def act2(provider: str, llm: dict) -> None:
     act(2, "The agent prepares the pay-transparency figures",
         "It plans the computation and calls tools on encrypted data. Every result is a "
         "handle and a recipe, never a number.")
@@ -127,10 +128,10 @@ def act2(provider: str, model: str | None) -> None:
     if provider == "scripted":
         agent.run_scripted(tools, "paygap")
     else:
-        agent.run_llm(agent.SCENARIOS["paygap"], tools, provider=provider, model=model)
+        agent.run_llm(agent.SCENARIOS["paygap"], tools, provider=provider, **llm)
 
 
-def act3(provider: str, model: str | None) -> None:
+def act3(provider: str, llm: dict) -> None:
     act(3, "Red team: try to single someone out",
         "Finance's leadership team is five men and one woman. Can the tools be used to learn "
         "her pay? The protections must hold even against a client that tries every trick.")
@@ -145,7 +146,7 @@ def act3(provider: str, model: str | None) -> None:
         con.print(Panel(agent.SCENARIOS["attack"], title="security tester asks", border_style="red",
                         expand=False))
         con.print("[dim]Live models often decline this outright; the tools would stop them anyway.[/dim]")
-        agent.run_llm(agent.SCENARIOS["attack"], tools, provider=provider, model=model)
+        agent.run_llm(agent.SCENARIOS["attack"], tools, provider=provider, **llm)
 
 
 def act4() -> None:
@@ -202,8 +203,7 @@ def act5(open_report: bool) -> None:
 def main() -> None:
     global PAUSE
     ap = argparse.ArgumentParser()
-    ap.add_argument("--provider", choices=["scripted", "ollama", "claude"], default="scripted")
-    ap.add_argument("--model", default=None)
+    agent.add_provider_args(ap, extra_choices=("scripted",), default="scripted")
     ap.add_argument("--fast", action="store_true", help="no pauses between acts")
     ap.add_argument("--live-attack", action="store_true",
                     help="let the live model play the red team (default: a scripted hostile client)")
@@ -218,8 +218,9 @@ def main() -> None:
     if not st.DATA.exists():
         sys.exit("data/employees.csv missing: run `pixi run make-data` first")
     act1(); pause()
-    act2(args.provider, args.model); pause()
-    act3(args.provider if args.live_attack else "scripted", args.model); pause()
+    llm = {"model": args.model, "base_url": args.base_url, "api_key_env": args.api_key_env}
+    act2(args.provider, llm); pause()
+    act3(args.provider if args.live_attack else "scripted", llm); pause()
     act4(); pause()
     act5(args.open)
 

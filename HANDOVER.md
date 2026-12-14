@@ -1,12 +1,13 @@
 # Handover: fhe-blind-agent
 
-Status on 2026-12-13: **runs end to end** on macOS (Apple M4, osx-arm64) with Pyfhel 3.5.0. The main scenario is an EU pay-transparency report, with exact results and an auditor against singling people out. `pixi run demo` is the five-act presentation.
+Status on 2026-12-14: **runs end to end** on macOS (Apple M4, osx-arm64) and in Docker (linux-aarch64) with Pyfhel 3.5.0. The main scenario is an EU pay-transparency report, with exact results and an auditor against singling people out. `pixi run demo` is the five-act presentation.
 
 ## History in brief
 
 1. **First version:** CKKS on a 100-row payroll. Reveals were off by up to 0.39 EUR on 47,000 EUR, which is not acceptable for payroll.
 2. **BFV, exact integers** (see *Exactness* below). Every reveal is identical to an exact recomputation.
 3. **Pay-transparency scenario:** 200 synthetic employees with job level and gender, group filters, the reveal auditor, the HTML report, and the narrated demo.
+4. **Many ways to try it:** Chat Completions providers (OpenAI, Mistral, Nebius, OpenRouter, any compatible server), Ollama on other hosts or Ollama Cloud, an MCP server for chat subscriptions (Claude Code, Claude Desktop, Codex, Mistral Vibe, Cursor, VS Code), and a Dockerfile.
 
 ## What was checked
 
@@ -18,8 +19,12 @@ Status on 2026-12-13: **runs end to end** on macOS (Apple M4, osx-arm64) with Py
 | Live agent on the pay-transparency question | plans all 14 figures within the budget in about a minute; all identical |
 | Live model as red team (`--live-attack`) | varies by run: sometimes it declines outright, sometimes it tries differencing or a subtraction inside one reveal; every attempt was flagged |
 | Report rendering | checked in light and dark mode (headless Chrome screenshots) |
+| Chat Completions path (`--provider compat`, Ollama's `/v1`) | all 14 figures planned in 36 s, all identical after reveal |
+| MCP server | `mcp-selftest` passes over stdio (plain and encrypted); streamable HTTP checked with the SDK client |
+| MCP inside Claude Code, Codex, Vibe | **not run yet** (would use the subscription); configs follow each client's documented format |
+| `openai`, `mistral`, `nebius`, `openrouter` presets | **not run yet** (no keys here); error paths checked |
 | `agent` with Claude Opus 5.5 | **not run yet** (no API credentials on this machine) |
-| Linux build | not tried yet |
+| Linux build | Docker image (linux-aarch64): `selftest`, `mcp-selftest`, the scripted demo and the demo with Ollama on the host all pass; linux-64 is locked but not built yet |
 
 Two bugs found by the live model and fixed:
 - **Crash on an `add` of two vectors.** The auditor crashed there. It failed closed (nothing was queued), and the agent loop now turns internal errors into tool errors.
@@ -51,9 +56,12 @@ Two bugs found by the live model and fixed:
 
 ## Running
 
-- **Demo:** `pixi run demo` (pauses between acts in a terminal; `--fast`, `--open`, `--provider ollama|claude`, `--live-attack`). Act 3 uses the scripted hostile client by default, because live models often refuse to attack.
+- **Demo:** `pixi run demo` (pauses between acts in a terminal; `--fast`, `--open`, `--provider <any>`, `--live-attack`). `pixi run try` makes the data first. Act 3 uses the scripted hostile client by default, because live models often refuse to attack.
 - **Claude:** `ant auth login` or `ANTHROPIC_API_KEY`, then `pixi run agent`.
-- **Local:** `pixi run agent-ollama`, via Ollama's Anthropic-compatible endpoint. `OLLAMA_MODEL` and `OLLAMA_HOST` override the defaults.
+- **Ollama:** `pixi run agent-ollama`, via Ollama's Anthropic-compatible endpoint. `OLLAMA_MODEL` and `OLLAMA_HOST` override the defaults; `OLLAMA_HOST=https://ollama.com` with `OLLAMA_API_KEY` (sent as a Bearer token) reaches Ollama Cloud.
+- **Chat Completions:** `--provider openai|mistral|nebius|openrouter|compat` in `agent.OPENAI_COMPATIBLE` (base URL, key env var, default model). Only Mistral has a default model (`mistral-medium-latest`); the others need `--model`. `strict` is sent only to OpenAI; Mistral gets `name` on tool messages. Keys are read only from the chosen provider's env var, never `ANTHROPIC_API_KEY` or `OPENAI_BASE_URL`.
+- **MCP:** `pixi run mcp` (stdio) or `mcp-http` (127.0.0.1:8765). It's the low-level server from `mcp` 2.x, so `tools.TOOLS` schemas are served unchanged. Stdout is redirected to stderr during tool calls to keep the protocol clean. `pixi run mcp-config` prints snippets with absolute paths.
+- **Docker:** `docker build -t fhe-blind .`; the entrypoint is `pixi run`, so `docker run … fhe-blind agent --provider mistral` works. SEAL's build needs `git` (it clones MSGSL), which the image installs. On Linux it also needs a plain `ar`: pixi.toml adds conda-forge `binutils` for the Linux targets, because without it Pyfhel builds "successfully" with a `libAfhel.so` missing every SEAL symbol. The image runs an import check so that failure shows up at build time.
 - **Reset:** `pixi run init --force` resets `store/` (handles and reveal queue); the demo does this itself.
 
 ## Details worth knowing
@@ -66,7 +74,8 @@ Two bugs found by the live model and fixed:
 ## Ideas
 
 - Split processes for real: HR on a laptop, tools plus agent on a server, with `store/` synced. Only `owner_keys/` must never move.
-- Expose the tools as an MCP server, so any MCP-capable agent can use them.
+- Try the MCP server in each client (Claude Code, Codex, Vibe) and note any client quirks.
+- An MCP tool for HR is deliberately missing: reveals must not be reachable by the model.
 - Cross-company salary benchmarking needs threshold or multi-key encryption, so that no single party can decrypt.
 - Add differential privacy (noise on revealed aggregates) as a second layer beyond the auditor's exact-isolation check.
 

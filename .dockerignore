@@ -1,0 +1,7 @@
+.pixi
+.git
+store
+owner_keys
+reports
+data/employees.csv
+**/__pycache__

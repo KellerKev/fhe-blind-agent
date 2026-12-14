@@ -5,7 +5,7 @@
 HR encrypts the payroll. An AI agent plans the analysis and computes on the ciphertext through a small set of tools. Every tool hands back a sealed result, never a number. HR decides which results to open, and every opened number is exact. Attempts to single out an individual are refused, including the clever ones.
 
 ```bash
-pixi run make-data && pixi run demo
+pixi run try        # or: docker build -t fhe-blind . && docker run --rm -it fhe-blind
 ```
 
 ![Pay transparency report generated from encrypted data](docs/report.png)
@@ -47,14 +47,14 @@ The synthetic company (200 people, no real data) is built so the report has some
 4. **HR reviews the queue.** 15 figures are decrypted, every one identical to an exact recomputation. The 3 flagged requests are refused.
 5. **The report.** It's built only from approved figures: the gap per level, the 5% threshold, bonus gaps, what was refused and why, and the recipe behind every number. The HTML file is written to `reports/`.
 
-Options: `--fast` (no pauses), `--open` (open the report), `--provider claude`, and `--live-attack`, which lets the live model play the red team. Live models often refuse outright to re-identify a person, which is a nice first layer. The tools stop them anyway.
+Options: `--fast` (no pauses), `--open` (open the report), `--provider` (any provider from [Try it](#try-it)), and `--live-attack`, which lets the live model play the red team. Live models often refuse outright to re-identify a person, which is a nice first layer. The tools stop them anyway.
 
 ## How it works
 
 ```mermaid
 flowchart LR
     O[HR<br/>secret key] -- encrypted columns<br/>+ public keys --> S[(Store)]
-    A[Agent<br/>Claude or a local model] -- tool calls --> T[Blind tools<br/>public keys only]
+    A[Agent<br/>any model, via the loop or MCP] -- tool calls --> T[Blind tools<br/>public keys only]
     T <--> S
     T -- handle + recipe<br/>never a value --> A
     A -- request_reveal --> AU[Auditor]
@@ -98,19 +98,129 @@ That covers:
 
 The agent learns that a request was flagged. Only HR sees which employees it would have exposed.
 
-## Quick start
+## Try it
+
+Pick the row that matches what you have. Every path uses the same blind tools, so the privacy guarantee is the same everywhere.
+
+| You have | Run | Details |
+|---|---|---|
+| No AI at all | `pixi run try` or `docker run --rm -it fhe-blind` | [No AI](#no-ai-scripted) |
+| Ollama on this machine | `pixi run demo-live` | [Your own agent loop](#your-own-agent-loop) |
+| Ollama on another machine | `OLLAMA_HOST=http://gpu-box:11434 pixi run demo-live` | same |
+| Ollama Cloud | `OLLAMA_HOST=https://ollama.com OLLAMA_API_KEY=… pixi run agent-ollama -- --model <cloud model>` | same |
+| A Claude API account | `ant auth login`, then `pixi run agent` | same |
+| An OpenAI, Mistral, Nebius or OpenRouter API key | `pixi run agent -- --provider mistral` | same |
+| LM Studio, vLLM, llama.cpp, LiteLLM | `pixi run agent -- --provider compat --base-url http://localhost:1234/v1 --model …` | same |
+| A Claude Pro or Max subscription | Claude Code or Claude Desktop + the MCP server | [Chat subscriptions](#chat-subscriptions-mcp) |
+| A ChatGPT subscription | Codex + the MCP server | same |
+| Mistral Vibe | Vibe + the MCP server | same |
+| Cursor, VS Code, any MCP client | the MCP server | same |
+
+Chat subscriptions don't come with API access, but their coding apps can call MCP tools. That's why there are two ways in: the agent loop in this repo (API keys and local models), or the MCP server (subscriptions).
+
+### What the model provider sees
+
+Whichever model you use, it gets the question, its own tool calls and the tool results: handles, recipes, column names, group names and head counts. **No salary, hour or bonus value, encrypted or not, ever reaches the model.** Only HR can decrypt, on its own machine, and only after reviewing each request. Even a cloud model you don't trust can do this work.
+
+### Install
 
 Requires [pixi](https://pixi.sh). The first install compiles Pyfhel 3.5.0 together with Microsoft SEAL, which takes a few minutes.
 
 ```bash
 pixi install               # on macOS: MACOSX_DEPLOYMENT_TARGET=13.0 pixi install (see below)
 pixi run make-data         # synthetic company, 200 people
-pixi run selftest-plain    # logic check, no encryption
-pixi run selftest          # the same with real encryption (about 4 seconds)
-pixi run demo              # the five acts
+pixi run selftest          # end-to-end check with real encryption (about 4 seconds)
 ```
 
-Step by step:
+Or with Docker, which needs nothing else installed:
+
+```bash
+docker build -t fhe-blind .
+docker run --rm -it fhe-blind                                      # scripted demo
+docker run --rm -it fhe-blind demo --provider ollama --fast        # Ollama on the host
+docker run --rm -it -e MISTRAL_API_KEY fhe-blind demo --provider mistral --fast
+```
+
+Inside the container, `OLLAMA_HOST` points at the host (`host.docker.internal`; on Linux add `--add-host=host.docker.internal:host-gateway`).
+
+**macOS:** Pyfhel has no prebuilt wheels and is compiled locally. On recent macOS versions the wheel gets tagged with the running OS version, which pixi then refuses to install. Setting `MACOSX_DEPLOYMENT_TARGET=13.0` for the install fixes this.
+
+**Linux:** the build needs `git` on the path, because SEAL fetches its third-party libraries while building. The Docker image is checked on linux-aarch64.
+
+### No AI (scripted)
+
+```bash
+pixi run try               # make the data, then the five acts without pauses
+```
+
+A scripted agent makes the same tool calls a good model would, and a scripted hostile client plays the red team.
+
+### Your own agent loop
+
+`blind.agent` runs the tool loop itself, so the tools stay next to the ciphertext on your machine. `blind.demo` takes the same options.
+
+| Provider | Flag | Credentials | Default model |
+|---|---|---|---|
+| Claude API | `--provider claude` (default) | `ant auth login` or `ANTHROPIC_API_KEY` | `claude-opus-5-5` |
+| Ollama (local, remote, Ollama Cloud) | `--provider ollama` | none; `OLLAMA_API_KEY` for ollama.com | `qwen4:35b-a3b` |
+| OpenAI | `--provider openai` | `OPENAI_API_KEY` | pass `--model` |
+| Mistral | `--provider mistral` | `MISTRAL_API_KEY` | `mistral-medium-latest` |
+| Nebius Token Factory | `--provider nebius` | `NEBIUS_API_KEY` | pass `--model` |
+| OpenRouter | `--provider openrouter` | `OPENROUTER_API_KEY` | pass `--model` |
+| Any Chat Completions server | `--provider compat --base-url URL` | `--api-key-env NAME` if it needs one | pass `--model` |
+
+```bash
+ollama pull qwen4:35b-a3b
+pixi run demo-live                                   # the five acts with a local model
+pixi run agent-ollama -- "Mean bonus in Sales versus Finance, women and men?"
+
+ant auth login                                       # or set ANTHROPIC_API_KEY
+pixi run agent                                       # Claude Opus 5.5
+
+export NEBIUS_API_KEY=…
+pixi run agent -- --provider nebius --model <model id from the Token Factory catalogue>
+pixi run demo -- --provider openai --model <model id> --fast
+```
+
+Claude and Ollama go through the Anthropic Messages API (Ollama has a compatible endpoint), and everything else through OpenAI Chat Completions. Ollama cloud models (names ending in `-cloud`) also work through a signed-in local Ollama, with no change here. Only the chosen provider's key is read, and it is only sent to that provider's endpoint. `BLIND_PROVIDER`, `BLIND_MODEL` and `BLIND_BASE_URL` set defaults.
+
+Measured on an Apple M4 with `qwen4:35b-a3b`: all 14 pay-transparency figures planned correctly in 36 s through Chat Completions and in about a minute through the Messages endpoint.
+
+### Chat subscriptions (MCP)
+
+The MCP server exposes the same 8 tools, with the same schemas and rules, to any MCP client. Print ready-made config for every client, with this checkout's path filled in:
+
+```bash
+pixi run init              # HR: encrypt the table into store/
+pixi run mcp-config        # snippets for Claude Code, Codex, Vibe, Claude Desktop, Cursor, VS Code
+```
+
+For example:
+
+```bash
+claude mcp add fhe-blind -- pixi run --manifest-path /path/to/fhe-blind-agent/pixi.toml mcp
+codex mcp add fhe-blind -- pixi run --manifest-path /path/to/fhe-blind-agent/pixi.toml mcp
+```
+
+```toml
+# Mistral Vibe: ~/.vibe/config.toml
+[[mcp_servers]]
+name = "fhe_blind"
+transport = "stdio"
+command = "pixi"
+args = ["run", "--manifest-path", "/path/to/fhe-blind-agent/pixi.toml", "mcp"]
+```
+
+Then ask the app something like *"Use the fhe-blind tools to prepare the EU pay-transparency figures"*. The server also offers this as a prompt (`pay_transparency`, plus `privacy_attack` and `labour_cost`) in clients that show MCP prompts. The app's model plans and queues reveal requests. As HR, you decide in a terminal:
+
+```bash
+pixi run reveal            # approve or refuse each request
+pixi run report            # reports/pay_transparency_report.html
+```
+
+`pixi run mcp-http` serves the same tools over streamable HTTP at `http://127.0.0.1:8765/mcp`, bound to localhost only. `pixi run mcp-selftest` checks the server through a real MCP client.
+
+### Step by step
 
 ```bash
 pixi run init              # HR: keys, encrypt the table into store/
@@ -120,21 +230,6 @@ pixi run requests          # the queue with the auditor's verdicts
 pixi run reveal            # HR decides on each request (or: reveal --yes)
 pixi run report            # reports/pay_transparency_report.html
 ```
-
-### With a live model
-
-```bash
-ollama pull qwen4:35b-a3b
-pixi run agent-ollama                        # or: pixi run demo-live
-pixi run agent-ollama -- "Mean bonus in Sales versus Finance, women and men?"
-
-ant auth login                               # or set ANTHROPIC_API_KEY
-pixi run agent                               # Claude Opus 5.5
-```
-
-Both use the same tools and the same loop. The local model goes through Ollama's Anthropic-compatible endpoint (`OLLAMA_MODEL` and `OLLAMA_HOST` override the defaults). With Claude, a request declined by a safety classifier is retried on a fallback model. `qwen4:35b-a3b` plans all 14 pay-transparency figures correctly in about a minute on an Apple M4.
-
-**macOS:** Pyfhel has no prebuilt wheels and is compiled locally. On recent macOS versions the wheel gets tagged with the running OS version, which pixi then refuses to install. Setting `MACOSX_DEPLOYMENT_TARGET=13.0` for the install fixes this.
 
 ## What each side holds
 
@@ -175,12 +270,14 @@ This is a demonstration, not a compliance product.
 blind/backend.py    Pyfhel BFV backend (exact integers) + a plain stand-in with the same interface
 blind/tools.py      the blind tools, group rules, units and range checks
 blind/audit.py      the reveal auditor (exact linear algebra over the recipes)
-blind/agent.py      the agent loop (Claude API or local Ollama) and the scripted plans
+blind/agent.py      the agent loop (Claude, Ollama, any Chat Completions API) and the scripted plans
+blind/mcp_server.py the same tools as an MCP server, for chat subscriptions
 blind/owner.py      HR: keys, encryption, reveal decisions
 blind/report.py     the pay-transparency report (HTML)
 blind/demo.py       the narrated five-act demo
 blind/make_data.py  synthetic company
 blind/selftest.py   end-to-end checks, including every attack
+blind/mcp_selftest.py  the MCP server through a real MCP client
 ```
 
 ## Related
