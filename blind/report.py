@@ -57,12 +57,15 @@ def _mean_of_column(tree: dict):
 def collect() -> dict:
     """Structured figures from the reveal queue."""
     figures: dict[tuple, Fraction] = {}
-    provenance, refused, other = [], [], []
+    provenance, refused, other, withheld = [], [], [], []
     plain = st.load_plain()
     attrs = plain["columns"]
     for r in _requests():
         if r["status"] == "refused":
             refused.append(r)
+            continue
+        if r["status"] == "mismatch":
+            withheld.append(r)
             continue
         if r["status"] != "revealed":
             continue
@@ -106,7 +109,7 @@ def collect() -> dict:
         share = {"women": sf, "men": sm, "diff_pp": (sm - sf) * 100}
     n_x = sum(1 for g in attrs["gender"] if g not in ("F", "M"))
     return {"pay": pay_rows, "bonus": bonus, "share": share, "provenance": provenance,
-            "refused": refused, "other": other, "n_other_gender": n_x, "rows": plain["rows"]}
+            "refused": refused, "withheld": withheld, "other": other, "n_other_gender": n_x, "rows": plain["rows"]}
 
 
 # --------------------------------------------------------------------------- #
@@ -317,6 +320,16 @@ def build_report(path: Path = OUT) -> Path:
         out.append(f"<li><b>Gender X ({d['n_other_gender']} people).</b> Below the minimum group "
                    "size of 5, so no figure is reported; the tools refuse it.</li>")
     out.append("</ul></div>")
+
+    if d["withheld"]:
+        out.append("<h2>Results withheld: the server's answer was wrong</h2><div class='card'>"
+                   "<p>These results did not match a recomputation from the original data, so they "
+                   "were not released. The server may have been tampered with.</p><table>"
+                   "<tr><th>Request</th><th style='text-align:left'>Check</th></tr>")
+        for r in d["withheld"]:
+            out.append(f"<tr><td>{e(r['handle'])}: {e(r['label'])}</td>"
+                       f"<td style='text-align:left'>{e(r['mismatch'])}</td></tr>")
+        out.append("</table></div>")
 
     if d["refused"]:
         out.append("<h2>Requests the owner refused</h2><div class='card'><table>"

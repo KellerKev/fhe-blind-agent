@@ -79,8 +79,12 @@
     <div class="body">
       <h2>HR decides what gets opened</h2>
       <p>Every request arrives in HR's inbox with how it was calculated and the privacy check's verdict.
-      You are HR now: open the safe ones, refuse the dangerous ones. Each opened number is compared with the original spreadsheet.</p>
+      You are HR now: open the safe ones, refuse the dangerous ones.</p>
+      <p>HR doesn't have to trust the server's maths either. Before a number is released, it is recalculated from the original spreadsheet;
+      if the two differ by even a cent, the number is withheld. Try it: let the server cheat, then open the requests.</p>
       <button class="primary" id="btn-safe">✅ Open all safe requests, refuse the flagged ones</button>
+      <button class="danger" id="btn-cheat">😈 Let the server cheat on one result</button>
+      <div id="cheat-note" class="hint" hidden></div>
       <div class="out inbox" id="out4"></div>
     </div>
   </section>

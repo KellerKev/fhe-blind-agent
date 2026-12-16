@@ -123,11 +123,30 @@ def _decrypt(r: dict, be, table, plain) -> tuple[Fraction, Fraction]:
     return value, evaluate_plain(meta["tree"], table, plain)
 
 
+def _open(r: dict, be, table, plain) -> tuple[Fraction, Fraction]:
+    """Decrypt, recompute from the original table, and release only on an exact match.
+
+    The server is not trusted to compute correctly: it could return any
+    ciphertext. HR has the original data, so every result is checked before it
+    is released. A mismatch is withheld and reported as possible tampering.
+    """
+    value, expected = _decrypt(r, be, table, plain)
+    if value == expected:
+        r["status"] = "revealed"
+        r["value"] = f"{value.numerator}/{value.denominator}"
+        r["identical"] = True
+    else:
+        r["status"] = "mismatch"
+        r["mismatch"] = ("the server's result does not match the original data "
+                         f"(off by {float(value - expected):.6g}); not released")
+    return value, expected
+
+
 def decide(index: int, approve: bool) -> dict:
     """HR's decision on one request (by its position in the queue), for the UI.
 
-    Returns the request; when approved, with the exact value and whether it
-    matches the recomputation from the plaintext table.
+    Returns the request; when approved, either revealed with its exact value
+    or withheld as a mismatch (see ``_open``).
     """
     reqs = _requests()
     r = reqs[index]
@@ -137,10 +156,7 @@ def decide(index: int, approve: bool) -> dict:
         r["status"] = "refused"
     else:
         _, table, plain = read_table()
-        value, expected = _decrypt(r, st.owner_backend(), table, plain)
-        r["status"] = "revealed"
-        r["value"] = f"{value.numerator}/{value.denominator}"
-        r["identical"] = value == expected
+        _open(r, st.owner_backend(), table, plain)
     _write_requests(reqs)
     return r
 
@@ -171,12 +187,12 @@ def cmd_reveal(args) -> list[tuple[str, Fraction, Fraction]]:
             r["status"] = "refused"
             say("  refused" + (" (privacy risk)" if r.get("risk") else ""))
             continue
-        value, expected = _decrypt(r, be, table, plain)
-        r["status"] = "revealed"
-        r["value"] = f"{value.numerator}/{value.denominator}"
+        value, expected = _open(r, be, table, plain)
+        if r["status"] == "mismatch":
+            say(f"  WITHHELD: {r['mismatch']}. The server may have tampered with it.")
+            continue
         say(f"  decrypted:               {fmt_exact(value)}")
-        say(f"  plaintext recomputation: {fmt_exact(expected)}   "
-            + ("(identical)" if value == expected else f"(DIFFERENT by {float(value - expected):.3g})"))
+        say(f"  plaintext recomputation: {fmt_exact(expected)}   (identical, released)")
         results.append((r["handle"], value, expected))
     _write_requests(reqs)
     if not results:

@@ -109,6 +109,9 @@ body.tech .card .tech { display: block; }
 .req .value b { font-size: 22px; font-variant-numeric: tabular-nums; }
 .req .value small { display: block; color: var(--green); font-size: 13px; }
 .req.refused { opacity: .7; }
+.req.mismatch { opacity: 1; border-color: var(--red); }
+.req .warn.bad { background: var(--red-soft); color: var(--red); }
+.chip.bad { background: var(--red-soft); color: var(--red); }
 .req.refused .value b { color: var(--red); font-size: 16px; }
 
 .gaps td.gap { font-weight: 600; }

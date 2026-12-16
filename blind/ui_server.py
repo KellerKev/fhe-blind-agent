@@ -210,7 +210,7 @@ def _sse(ev: dict) -> str:
 # --------------------------------------------------------------------------- #
 def _view(i: int, r: dict) -> dict:
     v = {"index": i, "handle": r["handle"], "label": r["label"], "recipe": r["recipe"],
-         "status": r["status"], "risk": r.get("risk")}
+         "status": r["status"], "risk": r.get("risk"), "mismatch": r.get("mismatch")}
     if r.get("value"):
         x = Fraction(r["value"])
         v.update(value=float(x), exact=r["value"], identical=r.get("identical", True))
@@ -244,6 +244,17 @@ def decide_safe() -> list[dict]:
     return requests()
 
 
+@app.post("/api/tamper")
+def tamper_one() -> dict:
+    """Play a dishonest server: shift one pending result by one unit, with the public key only."""
+    from . import tamper
+    for i, r in enumerate(owner._requests()):
+        if r["status"] == "pending" and not r.get("risk"):
+            tamper.shift(r["handle"], 1)
+            return {"index": i, "handle": r["handle"], "label": r["label"]}
+    raise HTTPException(409, "no pending request left to tamper with")
+
+
 # --------------------------------------------------------------------------- #
 #  Act 5: the report
 # --------------------------------------------------------------------------- #
@@ -256,7 +267,7 @@ def report_data() -> dict:
            for r in d["pay"]]
     bonus = d["bonus"] and {k: float(v) for k, v in d["bonus"].items() if v is not None}
     share = d["share"] and {k: float(v) for k, v in d["share"].items()}
-    return {"pay": pay, "bonus": bonus, "share": share, "refused": len(d["refused"]),
+    return {"pay": pay, "bonus": bonus, "share": share, "refused": len(d["refused"]), "withheld": len(d["withheld"]),
             "revealed": len(d["provenance"])}
 
 

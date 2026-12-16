@@ -156,10 +156,29 @@ def main() -> None:
     check(all(v == e for _, v, e in results),
           "every decrypted value identical to the exact plaintext recomputation")
 
+    print("\ndishonest server (every result is recomputed before release)")
+    from . import tamper
+    off = tools.mean("hours", "Sales", "ANY", "F")["handle"]
+    swapped = tools.mean("hours", "Sales", "ANY", "M")["handle"]
+    other = tools.mean("hours", "Sales", "ANY", "ANY")["handle"]
+    q1 = tools.request_reveal(off, "mean weekly hours, women in Sales")
+    q2 = tools.request_reveal(swapped, "mean weekly hours, men in Sales")
+    check(not q1.get("flagged") and not q2.get("flagged"), "two harmless requests queued")
+    tamper.shift(off, 1)            # one tenth of an hour, added with the public key only
+    tamper.swap(swapped, other)     # a different, real result in its place
+    cheated = owner.cmd_reveal(Namespace(yes=True, say=lambda *a: None))
+    final = {r["handle"]: r for r in requests()}
+    check(cheated == [], "nothing released from the tampered results")
+    check(all(final[h]["status"] == "mismatch" and "value" not in final[h] for h in (off, swapped)),
+          "both withheld as mismatches, values not stored")
+    check("off by" in final[off]["mismatch"], f"shift by one unit caught: {final[off]['mismatch']}")
+
     print("\nreport")
     from .report import build_report
     path = build_report(_tmp / "pay_transparency_report.html")
-    check(path.exists() and "Senior" in path.read_text(), f"report written ({path.name})")
+    html = path.read_text()
+    check(path.exists() and "Senior" in html, f"report written ({path.name})")
+    check("Results withheld" in html, "report lists the withheld results")
 
     print(f"\ntemporary files: {_tmp}")
     print("ALL OK" if failures == 0 else f"{failures} CHECK(S) FAILED")

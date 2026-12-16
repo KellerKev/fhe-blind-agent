@@ -378,6 +378,7 @@ class BlindTools:
             raise ToolError("only scalars can be revealed; per-employee vectors stay encrypted. "
                             "Use sum or mean first.")
         earlier = []
+        # Withheld mismatches count as revealed here: fail closed.
         for r in self._requests():
             if r["status"] == "refused" or (r.get("risk") and r["status"] != "revealed"):
                 continue

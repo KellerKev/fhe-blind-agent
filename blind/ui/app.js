@@ -158,18 +158,21 @@ function fmtValue(r) {
   return x.toLocaleString("en", { maximumFractionDigits: 4 });
 }
 function renderReq(r) {
-  const cls = r.status === "refused" ? "req refused" : "req";
+  const cls = r.status === "refused" ? "req refused" : r.status === "mismatch" ? "req refused mismatch" : "req";
   let right;
   if (r.status === "pending") {
     right = `<div class="actions"><button class="small ok" data-i="${r.index}" data-a="1">Open</button>
              <button class="small no" data-i="${r.index}" data-a="0">Refuse</button></div>`;
   } else if (r.status === "revealed") {
     right = `<div class="value" title="exactly ${esc(r.exact)}"><b>${fmtValue(r)}</b>
-             <small>${r.identical ? "✓ identical to the original spreadsheet" : "✗ differs from the spreadsheet"}</small></div>`;
+             <small>✓ checked against the original spreadsheet</small></div>`;
+  } else if (r.status === "mismatch") {
+    right = `<div class="value"><b>withheld</b></div>`;
   } else {
     right = `<div class="value"><b>refused</b></div>`;
   }
-  const warn = r.risk ? `<div class="warn">⚠ Privacy check: ${esc(r.risk)}</div>` : "";
+  const warn = (r.risk ? `<div class="warn">⚠ Privacy check: ${esc(r.risk)}</div>` : "")
+    + (r.mismatch ? `<div class="warn bad">✗ Correctness check: ${esc(r.mismatch)}. The server may have tampered with it.</div>` : "");
   return `<div class="${cls}"><div class="label">${esc(r.handle)} · ${esc(r.label)}</div>${right}
           <div class="recipe">${esc(r.recipe)}</div>${warn}</div>`;
 }
@@ -200,7 +203,7 @@ async function report() {
   const share = d.share ? `<span class="chip">got a bonus: women ${(d.share.women * 100).toFixed(1)}%, men ${(d.share.men * 100).toFixed(1)}%</span>` : "";
   $("out5").innerHTML = `
     <div class="panel"><table class="gaps"><tr><th>Category</th><th class="num">Women, per hour</th><th class="num">Men, per hour</th><th class="num">Gap</th><th></th></tr>${rows}</table></div>
-    <div class="chips">${bonus}${share}<span class="chip good">${d.revealed} figures opened by HR, all exact</span><span class="chip">${d.refused} requests refused</span></div>
+    <div class="chips">${bonus}${share}<span class="chip good">${d.revealed} figures opened by HR, all exact</span><span class="chip">${d.refused} requests refused</span>${d.withheld ? `<span class="chip bad">${d.withheld} wrong server results withheld</span>` : ""}</div>
     <iframe src="/report?ts=${Date.now()}" title="The full pay-transparency report"></iframe>`;
   done(5);
 }
@@ -227,6 +230,17 @@ $("btn-encrypt").onclick = encrypt;
 $("btn-agent").onclick = () => runAgent("paygap", "out2", $("btn-agent"), $("provider").value);
 $("btn-attack").onclick = () => runAgent("attack", "out3", $("btn-attack"), $("live-attack").checked ? $("provider").value : "scripted");
 $("btn-safe").onclick = async () => { await api("/api/decide-safe", { method: "POST" }); loadInbox(); };
+$("btn-cheat").onclick = async () => {
+  const note = $("cheat-note");
+  try {
+    const t = await api("/api/tamper", { method: "POST" });
+    note.innerHTML = `😈 The server quietly changed <b>${esc(t.handle)}</b> (“${esc(t.label)}”) by the smallest possible amount,
+      using only the public key. It still can't read the number. Now open it and see what HR's check says.`;
+  } catch (e) {
+    note.textContent = "Nothing left to tamper with: every request has been decided.";
+  }
+  note.hidden = false;
+};
 $("out4").onclick = (e) => { const b = e.target.closest("button[data-i]"); if (b) decide(+b.dataset.i, b.dataset.a === "1"); };
 $("btn-report").onclick = report;
 $("btn-reset").onclick = () => {

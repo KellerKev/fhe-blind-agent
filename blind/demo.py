@@ -179,11 +179,16 @@ def act4() -> None:
         elif r["status"] == "refused":
             tbl.add_row(f"[red]{r['handle']}  {r['label']}[/red]", "[red]refused[/red]",
                         f"[yellow]{r.get('risk') or 'refused by HR'}[/yellow]")
+        elif r["status"] == "mismatch":
+            tbl.add_row(f"[red]{r['handle']}  {r['label']}[/red]", "[red]withheld[/red]",
+                        f"[bold red]✗ {r['mismatch']}[/bold red]")
     con.print(tbl)
     n_ok = len(results)
     n_ref = sum(1 for r in reqs if r["status"] == "refused")
     con.print(f"\n[bold]{n_ok} figures decrypted, every one identical to an exact recomputation "
               f"from the plaintext table. {n_ref} refused to protect individuals.[/bold]")
+    con.print("[dim]A result that differs from the recomputation is never released: the server "
+              "cannot slip in a wrong number.[/dim]")
     con.print("[dim]Only HR sees the employee IDs in the warnings; the agent and the report do not.[/dim]")
 
 

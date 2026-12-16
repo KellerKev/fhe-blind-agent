@@ -54,6 +54,8 @@ flowchart LR
 | 🖥️ The server it runs on | no, only scrambled data | no |
 | 🔑 HR | yes | yes, and it decides what gets opened |
 
+Nobody has to trust the server's arithmetic, either. HR checks every number against the original data before releasing it. A wrong result, whether from a bug or a cheat, is held back. See [Can the server cheat?](#can-the-server-cheat)
+
 ## What happens in the demo
 
 A made-up company with 200 employees (no real people):
@@ -61,7 +63,7 @@ A made-up company with 200 employees (no real people):
 1. 🔒 **HR locks the payroll.** Hours, hourly pay and bonuses are encrypted. The server receives only scrambled data.
 2. 🤖 **The AI prepares the report.** It works out which figures the law asks for (average pay of women and men, overall and per job level, bonuses) and calculates all 14 on the locked data.
 3. 🕵️ **A nosy colleague tries to find out what one person earns:** the only woman on Finance's leadership team. Four different tricks, from a direct question to subtracting one group from another. Every one is caught.
-4. 🔑 **HR opens the results.** 15 figures, each identical to a calculation on the original spreadsheet. The 3 tricks are refused, and only HR learns whom they targeted.
+4. 🔑 **HR opens the results.** Each figure is recalculated from the original spreadsheet before it is released, so even a server that lies can't slip in a wrong number. All 15 match exactly. The 3 tricks are refused, and only HR learns whom they targeted.
 5. 📊 **The report.** At senior level, women earn 9.1% less per hour than men. That's above the 5% at which the law requires a closer look.
 
 ## Where this helps
@@ -227,6 +229,18 @@ That covers:
 - **Mixed quantities:** someone's rate hidden inside a sum with the total bonus.
 
 The agent learns that a request was flagged. Only HR sees which employees it would have exposed.
+
+### Can the server cheat?
+
+It can try, and it gets caught. Encryption stops the server from *reading* the data. It doesn't stop the server from *changing* a result: with the public key, it can return a different ciphertext or nudge the right one by a cent, and it will never know what the number was. Usually this is the big caveat of computing on encrypted data.
+
+Here it is closed, because the party that opens results also owns the data. Before HR releases a number, it reruns that number's recipe on the original table, which is one line of exact arithmetic. If the two differ by even one unit, the result is **withheld**, flagged as a possible tampering, and listed in the report. It never reaches the report's figures. `pixi run selftest` tries both attacks (a swapped result, and one shifted by a tenth of an hour) under real encryption, and both are caught. In the browser demo, **😈 Let the server cheat** does the same live.
+
+![HR's inbox: a result the server shifted by one cent is withheld, the others are checked and released](docs/tamper.png)
+
+Doesn't that make the encryption pointless, if HR can compute everything itself? No. The point isn't saving HR some arithmetic. It's that the AI and the server work out *what* to calculate (which figures the law requires, for which groups, how) without seeing anyone's pay. Everything they try, including intermediate results and dead ends, stays encrypted. HR only re-checks the few numbers it chooses to release.
+
+What this doesn't cover: a deployment where whoever opens the results doesn't hold the original data. That would need another check, such as hidden spot checks with known answers (as in [fhe-tiny-lm](https://github.com/KellerKev/fhe-tiny-lm#can-the-server-cheat)) or proofs of correct computation, which are still a research topic.
 
 ## Try it
 
@@ -396,7 +410,7 @@ This is a demonstration, not a compliance product.
 - **Not computable under encryption:** the median gap and pay quartiles need sorting, so they're marked as such in the report.
 - **Metadata:** group membership (department, level, gender) is visible to the server, as it is in most HR systems. Pay is not.
 - **The auditor is exact for what it models:** linear combinations of what the tools reveal. It doesn't model outside knowledge, such as someone who already knows five of the six Finance leads' pay. HR's review stays the last line of defence.
-- **Correctness:** a dishonest server could return a wrong ciphertext. HR's recomputation catches it here only because HR also has the plaintext.
+- **Correctness:** checked for every released number (see [Can the server cheat?](#can-the-server-cheat)). The check needs the original data, which the data owner always has. A wrong result costs that figure (it's withheld), not the report's integrity.
 - **Range:** results must fit BFV's exact range of about ±5.6 × 10¹⁴ internal units. The tools refuse rather than risk a wrong number.
 - **No review:** the parameters (n = 16384, 50-bit plaintext modulus, SEAL's 128-bit security defaults) and the legal reading of the Directive have not been reviewed by a cryptographer or a lawyer.
 
@@ -414,7 +428,8 @@ blind/demo.py       the narrated five-act demo
 blind/ui_server.py  the browser demo (FastAPI, streams the agent's calls to the page)
 blind/ui/           the page itself: plain HTML, CSS and JavaScript, no external scripts
 blind/make_data.py  synthetic company
-blind/selftest.py   end-to-end checks, including every attack
+blind/selftest.py   end-to-end checks, including every attack and a cheating server
+blind/tamper.py     what a dishonest server could do (used by the selftest and the browser demo)
 blind/mcp_selftest.py  the MCP server through a real MCP client
 Dockerfile          everything in one Linux image: demo, agent, MCP server, browser demo
 docs/demo.tape      the README animation (vhs docs/demo.tape)

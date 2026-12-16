@@ -15,7 +15,7 @@ Status on 2026-12-14: **runs end to end** on macOS (Apple M4, osx-arm64) and in 
 | Item | State |
 |---|---|
 | `pixi install` | works; on macOS needs `MACOSX_DEPLOYMENT_TARGET=13.0` (same as fhe-tiny-lm) |
-| `selftest-plain`, `selftest` | all checks pass (23 reveal requests, 17 revealed exactly, 6 refused, duplicates queued once; about 4 s encrypted) |
+| `selftest-plain`, `selftest` | all checks pass (23 reveal requests, 17 revealed exactly, 6 refused, duplicates queued once; a cheating server's swapped and shifted results both withheld; about 4 s encrypted) |
 | `demo` (scripted) and `demo-live` (`qwen4:35b-a3b`) | five acts complete; 15 figures exact, 3 attacks refused; report written |
 | Live agent on the pay-transparency question | plans all 14 figures within the budget in about a minute; all identical |
 | Live model as red team (`--live-attack`) | varies by run: sometimes it declines outright, sometimes it tries differencing or a subtraction inside one reveal; every attempt was flagged |
@@ -53,6 +53,11 @@ Two bugs found by the live model and fixed:
   - With too many small atoms (more than 20,000 subsets) it flags the request (fail closed).
 - `request_reveal` queues a handle, or an identical recipe under another handle, only once and tells the agent which request already covers it.
 - `reveal --yes` approves unflagged requests and refuses flagged ones. Interactive `reveal` asks, defaulting to no.
+
+**Integrity (`owner._open`, `tamper.py`)**
+- The server is not trusted to compute correctly. Before release, every result is compared with an exact recomputation of its recipe on the plaintext table; anything but an exact match gets status `mismatch`, no value is stored, and the report lists it under "Results withheld".
+- Withheld requests still count as revealed for the auditor (fail closed).
+- `tamper.shift` (public key only) and `tamper.swap` play the dishonest server in the selftest and behind the UI's "Let the server cheat" button (`/api/tamper`).
 
 **Report (`report.py`)**
 - It recognises "mean of a column over a group" from the recipe tree, never from the agent's labels.
